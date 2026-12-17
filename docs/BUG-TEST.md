@@ -81,6 +81,11 @@
    - `--install` 原先会 `rm -rf /Applications/二周目协会.app`；重建修复版时可能关掉了正在验收的窗口。
    - 已改为：检测到安装版正在运行就中止并提示先 ⌘Q；用 `/Applications/.二周目协会.app.new.<pid>` ditto 后替换。以后不会强杀正在使用的窗口。
    - 端到端验证：运行中 QA 窗口存在时执行 `--install` 返回 1，输出「检测到 … 正在运行（PID: …）」提示，没有「已安装」、app 目录 inode 未变；修复了 macOS bash 3.2 把 `$RUNNING）` 全角括号算进变量名导致报错无提示的问题（改用 `${RUNNING}`）。
+4. **Finder/Spotlight 搜到两个同名「二周目协会.app」且图标不同**
+   - 两份分别是 `/Applications/二周目协会.app`（正式安装版）与 `dist/二周目协会.app`（项目构建副本）。两份 `AppIcon.icns` 的 SHA-256 相同；`dist` 那份显示白色原子图标是 Spotlight 的旧缩略图缓存，并非缺图标。
+   - `.metadata_never_index` 对本机旧索引无效（把 dist 挪走再挪回，仍会被重新索引）；处理为 `--install` 成功后删除 `dist/二周目协会.app` 同名副本。需要分发产物时，不带 `--install` 构建。
+   - 验证：删除 `dist` 副本后 `mdfind -name 二周目协会.app` 仅返回 `/Applications/二周目协会.app`。
+   - 复验：运行 `--install` 成功后日志输出「已移除同名构建副本：…/dist/二周目协会.app」；dist 仅剩 `.metadata_never_index`，`mdfind -name 二周目协会.app` 只列 `/Applications/二周目协会.app`，AppIcon.icns 哈希为 `d8ca0124…`。
 
 ## 已知残留（不阻塞本轮验收）
 

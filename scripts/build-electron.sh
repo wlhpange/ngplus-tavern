@@ -135,4 +135,10 @@ if { [ "$#" -ge 1 ] && [ "$1" = "--install" ]; } || [ "${NGPLUS_INSTALL:-0}" = "
   rm -rf "$INSTALL_APP"
   mv "$INSTALL_TMP" "$INSTALL_APP"
   printf '已安装：/Applications/%s.app\n' "$APP_NAME"
+  # After a successful install the dist copy is redundant — and a second
+  # same-named .app in ~/Documents makes Finder/Spotlight return two results
+  # (the stale dist entry can also keep an old Electron icon thumbnail).
+  # Build without --install when you want to keep a distributable artifact.
+  rm -rf "$APP"
+  printf '已移除同名构建副本：%s（需要分发产物请不带 --install 重新构建）\n' "$APP"
 fi

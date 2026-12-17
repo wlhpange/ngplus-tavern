@@ -12,7 +12,7 @@
 
 <a href="./docs/DESKTOP-APP.md"><img src="./docs/screenshots/desktop/01-home-quest.jpg" width="820" alt="macOS 桌面版主厅 · 任务模式" /></a>
 
-- 构建 / 安装：`scripts/build-electron.sh --install`（产物 `dist/二周目协会.app`，安装到 `/Applications/二周目协会.app`；脚本会生成干净种子库，不碰真实数据）
+- 构建 / 安装：`scripts/build-electron.sh --install`（安装到 `/Applications/二周目协会.app`；成功后自动移除 `dist/二周目协会.app` 同名副本，避免 Finder/Spotlight 搜出两个；需要分发产物时不带 `--install` 构建。脚本会生成干净种子库，不碰真实数据）
 - 架构、设计系统、功能版图、数据、API Key 与 QA：**[docs/DESKTOP-APP.md](./docs/DESKTOP-APP.md)**；Bug 巡检记录：[docs/BUG-TEST.md](./docs/BUG-TEST.md)
 - 首次启动走「推门 → 择主」；模型 Key 可在「设置 → 模型与渠道」里直接填，写入本机 `env.local`（0600）并自动重启后端
 - 会长形象：**夜航肖像**——主厅与会长卡用大幅立绘 + 金线星象牌兜底；「肖像」可上传常服 / 暗面（`avatar_alt`，仅 R18 开启时显示）
