@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS masters (
   name TEXT NOT NULL,
   persona_json TEXT NOT NULL,
   avatar TEXT,
+  -- 暗面立绘（R18 备选肖像，头像文件名）；NULL = 未设置
+  avatar_alt TEXT,
   -- 形象参数（像素小人 descriptor JSON）；NULL = 未设置
   sprite TEXT,
   is_official INTEGER NOT NULL DEFAULT 0,

@@ -6,6 +6,8 @@ A one-person guild. You talk to an AI guild master, turn the things you've alway
 
 Single-user, mobile-first, runs locally. Stack: Next.js 14 · React 18 · SQLite (drizzle + better-sqlite3) · any OpenAI-compatible model.
 
+> **Electron desktop (macOS, v2.0.0)** lives on branch `feat/electron-desktop`: an Electron 45 shell plus a new React/CSS `/desktop` renderer sharing the same backend and data. See [docs/DESKTOP-APP.md](./docs/DESKTOP-APP.md) and [README.md](./README.md).
+
 ## Screenshots
 
 <table>

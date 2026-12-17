@@ -23,6 +23,8 @@ const COLUMN_MIGRATIONS: { table: string; column: string; ddl: string }[] = [
   { table: "masters", column: "archived_at", ddl: "ALTER TABLE masters ADD COLUMN archived_at INTEGER" },
   // 像素小人形象参数（descriptor JSON）
   { table: "masters", column: "sprite", ddl: "ALTER TABLE masters ADD COLUMN sprite TEXT" },
+  // 暗面立绘（R18 备选肖像，头像文件名）
+  { table: "masters", column: "avatar_alt", ddl: "ALTER TABLE masters ADD COLUMN avatar_alt TEXT" },
   // P10 聊天会话（酒馆式多会话）
   { table: "chat_log", column: "session_id", ddl: "ALTER TABLE chat_log ADD COLUMN session_id TEXT" },
   // P12 聊天（酒馆）模式专用会长

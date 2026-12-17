@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>二周目协会</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #050812; color: #f4eddf; font-family: "PingFang SC", -apple-system, sans-serif; overflow: hidden; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    background:
+      radial-gradient(ellipse 70% 60% at 78% -8%, rgba(52,76,142,.34), transparent 70%),
+      radial-gradient(ellipse 64% 54% at 8% 102%, rgba(20,112,114,.19), transparent 72%),
+      linear-gradient(140deg, #070b16, #04060c);
+  }
+  .mark { width: 64px; height: 64px; color: #e7bd79; filter: drop-shadow(0 0 18px rgba(231,189,121,.28)); animation: pulse 2.6s ease-in-out infinite; }
+  .title { font-family: "Songti SC", "STSong", Georgia, serif; font-size: 23px; letter-spacing: .18em; }
+  .sub { font-family: ui-monospace, "SF Mono", monospace; font-size: 10px; letter-spacing: .22em; color: #7d8398; }
+  .stars { position: fixed; inset: 0; pointer-events: none; }
+  .stars i { position: absolute; width: 2px; height: 2px; border-radius: 50%; background: #dfeaff; opacity: .5; animation: tw 4s ease-in-out infinite alternate; }
+  @keyframes pulse { 50% { transform: scale(1.04); opacity: .82; } }
+  @keyframes tw { from { opacity: .22; } to { opacity: .85; } }
+  .bar { width: 120px; height: 2px; background: rgba(255,255,255,.08); border-radius: 9px; overflow: hidden; margin-top: 4px; }
+  .bar i { display: block; width: 40%; height: 100%; border-radius: 9px; background: linear-gradient(90deg, transparent, #e7bd79); animation: slide 1.5s ease-in-out infinite; }
+  @keyframes slide { 0% { transform: translateX(-120%); } 100% { transform: translateX(340%); } }
+</style>
+</head>
+<body>
+  <div class="stars" aria-hidden="true">
+    <i style="left:8%;top:16%"></i><i style="left:22%;top:68%;animation-delay:.7s"></i><i style="left:36%;top:28%;animation-delay:1.4s"></i>
+    <i style="left:58%;top:13%"></i><i style="left:72%;top:74%;animation-delay:.4s"></i><i style="left:86%;top:32%;animation-delay:1.1s"></i>
+    <i style="left:92%;top:60%;animation-delay:2s"></i><i style="left:14%;top:86%;animation-delay:1.7s"></i><i style="left:64%;top:88%;animation-delay:.9s"></i>
+  </div>
+  <svg class="mark" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <circle cx="32" cy="32" r="29" stroke="currentColor" stroke-opacity=".26" stroke-width="1.5"/>
+    <circle cx="32" cy="32" r="22" stroke="currentColor" stroke-opacity=".15" stroke-width="1" stroke-dasharray="1 5"/>
+    <path d="M32 9c1.8 10.8 4.7 15.2 15.6 18.1-10.9 2.9-13.8 7.3-15.6 18.1-1.8-10.8-4.7-15.2-15.6-18.1C27.3 24.2 30.2 19.8 32 9Z" fill="currentColor"/>
+    <path d="M43 41c.9 4.8 2 6.3 6.8 7.2-4.8.9-5.9 2.4-6.8 7.2-.9-4.8-2-6.3-6.8-7.2 4.8-.9 5.9-2.4 6.8-7.2Z" fill="currentColor" opacity=".8"/>
+  </svg>
+  <div class="title">正在点亮协会的灯</div>
+  <div class="sub">NG+ GUILD · NOCTURNE DESKTOP</div>
+  <div class="bar"><i></i></div>
+</body>
+</html>

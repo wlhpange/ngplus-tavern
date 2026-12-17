@@ -1,0 +1,813 @@
+/* ============================================================================
+   Quests · 委托告示板 / 委托档案室
+   Scoped under .ngd .ngd-quests. All font sizes scale via --ui-scale.
+   No blur / backdrop-filter / JS animation; only color & border transitions.
+   ========================================================================== */
+
+/* ------------------------------------------------------------------ shell */
+.ngd .ngd-quests .ngd-q-seglabel { display: inline-flex; align-items: center; gap: 5px; }
+.ngd .ngd-quests .ngd-q-seglabel svg { opacity: 0.7; }
+.ngd .ngd-quests .ngd-q-body { padding-top: 2px; }
+
+.ngd .ngd-quests .ngd-q-board { display: flex; flex-direction: column; gap: 20px; padding-bottom: 6px; }
+.ngd .ngd-quests .ngd-q-archive { display: flex; flex-direction: column; gap: 13px; padding-bottom: 6px; }
+
+/* ------------------------------------------------------------------ banners */
+.ngd .ngd-quests .ngd-q-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid var(--n-line);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: calc(10.5px * var(--ui-scale));
+  line-height: 1.6;
+  color: var(--n-text);
+}
+.ngd .ngd-quests .ngd-q-banner.is-error {
+  border-color: rgba(238, 141, 153, 0.32);
+  background: var(--n-danger-soft);
+  color: var(--n-danger);
+}
+.ngd .ngd-quests .ngd-q-banner.is-gold {
+  border-color: var(--n-gold-line);
+  background: var(--n-gold-soft);
+  color: var(--n-gold);
+}
+.ngd .ngd-quests .ngd-q-banner.is-info {
+  border-color: var(--n-aqua-line);
+  background: var(--n-aqua-soft);
+  color: var(--n-aqua);
+}
+.ngd .ngd-quests .ngd-q-bannericon { display: inline-flex; align-items: center; margin-top: 2px; flex: 0 0 auto; }
+.ngd .ngd-quests .ngd-q-bannertext { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ngd .ngd-quests .ngd-q-bannerclose {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  margin: -1px -3px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.68;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+.ngd .ngd-quests .ngd-q-bannerclose:hover { opacity: 1; background: rgba(255, 255, 255, 0.07); }
+.ngd .ngd-quests .ngd-q-banneraction {
+  flex: 0 0 auto;
+  padding: 2px 9px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: calc(9.5px * var(--ui-scale));
+  line-height: 1.55;
+  white-space: nowrap;
+  opacity: 0.86;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+.ngd .ngd-quests .ngd-q-banneraction:hover { opacity: 1; background: rgba(255, 255, 255, 0.07); }
+
+/* ------------------------------------------------------------------ states */
+.ngd .ngd-quests .ngd-q-statepanel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+  border: 1px solid var(--n-line);
+  border-radius: var(--n-radius);
+  background: linear-gradient(150deg, rgba(20, 29, 48, 0.5), rgba(10, 15, 28, 0.58));
+}
+.ngd .ngd-quests .ngd-q-statepanel .ngd-loading { letter-spacing: 0.04em; }
+.ngd .ngd-quests .ngd-q-errorpanel .ngd-empty-icon {
+  color: var(--n-danger);
+  border-color: rgba(238, 141, 153, 0.32);
+  background: var(--n-danger-soft);
+}
+.ngd .ngd-quests .ngd-q-emptypanel {
+  border: 1px solid var(--n-line);
+  border-radius: var(--n-radius);
+  background: linear-gradient(150deg, rgba(20, 29, 48, 0.5), rgba(10, 15, 28, 0.58));
+}
+.ngd .ngd-quests .ngd-q-emptypanel .ngd-empty { padding: 52px 24px; }
+
+/* ------------------------------------------------------------------ summary strip */
+.ngd .ngd-quests .ngd-q-summary { display: flex; align-items: stretch; gap: 16px; }
+.ngd .ngd-quests .ngd-q-stats {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.ngd .ngd-quests .ngd-q-stat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 9px 12px;
+  border: 1px solid var(--n-line);
+  border-radius: 13px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0.012));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.025);
+}
+.ngd .ngd-quests .ngd-q-staticon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--q-tint, var(--n-gold));
+  background: color-mix(in srgb, var(--q-tint, var(--n-gold)) 11%, transparent);
+  border: 1px solid color-mix(in srgb, var(--q-tint, var(--n-gold)) 20%, transparent);
+}
+.ngd .ngd-quests .ngd-q-stattext { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.ngd .ngd-quests .ngd-q-stattext b {
+  font-family: var(--n-mono);
+  font-size: calc(19px * var(--ui-scale));
+  font-weight: 600;
+  color: var(--n-ink);
+  line-height: 1.18;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+.ngd .ngd-quests .ngd-q-stattext span {
+  font-size: calc(9.5px * var(--ui-scale));
+  color: var(--n-muted);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  line-height: 1.5;
+}
+.ngd .ngd-quests .ngd-q-summary-note {
+  flex: 0 0 204px;
+  align-self: center;
+  padding-right: 2px;
+  text-align: right;
+  font-size: calc(9.5px * var(--ui-scale));
+  line-height: 1.75;
+  color: var(--n-faint);
+}
+
+/* ------------------------------------------------------------------ section heads */
+.ngd .ngd-quests .ngd-q-section { display: flex; flex-direction: column; gap: 10px; }
+.ngd .ngd-quests .ngd-q-sechead { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 0 2px; }
+.ngd .ngd-quests .ngd-q-sectitle { display: inline-flex; align-items: center; gap: 7px; }
+.ngd .ngd-quests .ngd-q-sectitle > svg { flex: 0 0 auto; color: var(--q-sec, var(--n-gold)); }
+.ngd .ngd-quests .ngd-q-sectitle h2 {
+  font-family: var(--n-serif);
+  font-size: calc(18px * var(--ui-scale));
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  line-height: 1.3;
+  color: var(--q-sec, var(--n-text));
+}
+.ngd .ngd-quests .ngd-q-secdot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--q-dot, var(--n-muted));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--q-dot, var(--n-muted)) 55%, transparent);
+}
+.ngd .ngd-quests .ngd-q-secmeta {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-family: var(--n-mono);
+  font-size: calc(9px * var(--ui-scale));
+  color: var(--n-faint);
+  letter-spacing: 0.05em;
+}
+.ngd .ngd-quests .ngd-q-sechint { font-family: var(--n-sans); font-size: calc(10px * var(--ui-scale)); letter-spacing: 0; color: var(--n-faint); }
+
+.ngd .ngd-quests .ngd-q-section.is-proposed { --q-sec: var(--n-text); --q-dot: var(--n-muted); }
+.ngd .ngd-quests .ngd-q-section.is-active { --q-sec: var(--n-aqua); --q-dot: var(--n-aqua); }
+.ngd .ngd-quests .ngd-q-section.is-overdue { --q-sec: var(--n-danger); --q-dot: var(--n-danger); }
+.ngd .ngd-quests .ngd-q-section.is-completed,
+.ngd .ngd-quests .ngd-q-section.is-mainline { --q-sec: var(--n-gold); --q-dot: var(--n-gold); }
+
+/* ------------------------------------------------------------------ mainline card */
+.ngd .ngd-quests .ngd-q-mainlist { display: flex; flex-direction: column; gap: 12px; }
+.ngd .ngd-quests .ngd-q-maincard {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 17px 15px;
+  border: 1px solid rgba(231, 189, 121, 0.27);
+  border-radius: 17px;
+  background: linear-gradient(150deg, rgba(36, 31, 33, 0.86), rgba(12, 15, 25, 0.92) 64%);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.2), inset 0 0 0 1px rgba(231, 189, 121, 0.05);
+}
+.ngd .ngd-quests .ngd-q-maincard::before {
+  content: "";
+  position: absolute;
+  top: -130px;
+  right: -70px;
+  width: 320px;
+  height: 270px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(231, 189, 121, 0.12), transparent 74%);
+  pointer-events: none;
+  z-index: 0;
+}
+.ngd .ngd-quests .ngd-q-maincard > * { position: relative; z-index: 1; }
+.ngd .ngd-quests .ngd-q-maincard.is-completed { border-color: rgba(231, 189, 121, 0.34); }
+.ngd .ngd-quests .ngd-q-mainhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.ngd .ngd-quests .ngd-q-mainmain { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ngd .ngd-quests .ngd-q-maintitle {
+  font-family: var(--n-serif);
+  font-size: calc(18.5px * var(--ui-scale));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.36;
+  color: var(--n-ink);
+  overflow-wrap: anywhere;
+}
+.ngd .ngd-quests .ngd-q-maincount {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
+  margin-top: 2px;
+  font-family: var(--n-mono);
+  font-size: calc(9px * var(--ui-scale));
+  color: var(--n-faint);
+  white-space: nowrap;
+  letter-spacing: 0.04em;
+}
+.ngd .ngd-quests .ngd-q-maincount b {
+  font-size: calc(15px * var(--ui-scale));
+  font-weight: 600;
+  color: var(--n-gold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.ngd .ngd-quests .ngd-q-maincount em { font-style: normal; margin-left: 4px; }
+.ngd .ngd-quests .ngd-q-maingauge { display: flex; align-items: center; gap: 10px; }
+.ngd .ngd-quests .ngd-q-maingauge .ngd-progress { flex: 1; min-width: 0; }
+.ngd .ngd-quests .ngd-q-mainpct {
+  flex: 0 0 auto;
+  min-width: 34px;
+  text-align: right;
+  font-family: var(--n-mono);
+  font-size: calc(9px * var(--ui-scale));
+  color: var(--n-gold);
+  font-variant-numeric: tabular-nums;
+}
+
+/* milestone rows */
+.ngd .ngd-quests .ngd-q-mslist {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 11px;
+  border: 1px solid var(--n-line);
+  border-radius: 11px;
+  background: rgba(0, 0, 0, 0.14);
+}
+.ngd .ngd-quests .ngd-q-mrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 6px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.045);
+}
+.ngd .ngd-quests .ngd-q-mrow:first-child { border-top: 0; }
+.ngd .ngd-quests .ngd-q-mdot { flex: 0 0 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--n-faint); }
+.ngd .ngd-quests .ngd-q-mrow.is-active .ngd-q-mdot { background: var(--n-aqua); box-shadow: 0 0 7px rgba(123, 217, 208, 0.6); }
+.ngd .ngd-quests .ngd-q-mrow.is-overdue .ngd-q-mdot { background: var(--n-danger); box-shadow: 0 0 7px rgba(238, 141, 153, 0.5); }
+.ngd .ngd-quests .ngd-q-mrow.is-completed .ngd-q-mdot { background: var(--n-gold); }
+.ngd .ngd-quests .ngd-q-mtitle {
+  flex: 1;
+  min-width: 0;
+  font-size: calc(11.5px * var(--ui-scale));
+  line-height: 1.5;
+  color: var(--n-text);
+  overflow-wrap: anywhere;
+}
+.ngd .ngd-quests .ngd-q-mrow.is-completed .ngd-q-mtitle { color: var(--n-muted); }
+.ngd .ngd-quests .ngd-q-mdiff { display: inline-flex; align-items: center; flex: 0 0 auto; }
+.ngd .ngd-quests .ngd-q-mrow .ngd-q-stars { font-size: calc(9.5px * var(--ui-scale)); }
+.ngd .ngd-quests .ngd-q-mend { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; flex: 0 0 auto; min-width: 0; }
+.ngd .ngd-quests .ngd-q-mdate {
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  color: var(--n-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ngd .ngd-quests .ngd-q-mdispute {
+  padding: 3px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--n-faint);
+  font-size: calc(9px * var(--ui-scale));
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.ngd .ngd-quests .ngd-q-mdispute:hover:not(:disabled) { color: var(--n-rose); background: var(--n-rose-soft); }
+.ngd .ngd-quests .ngd-q-mdispute:disabled { opacity: 0.45; }
+.ngd .ngd-quests .ngd-q-mstate { font-family: var(--n-mono); font-size: calc(8.5px * var(--ui-scale)); color: var(--n-faint); white-space: nowrap; }
+.ngd .ngd-quests .ngd-q-msbtn { height: 25px; padding: 0 7px; border-radius: 7px; gap: 3px; font-size: calc(9.5px * var(--ui-scale)); }
+.ngd .ngd-quests .ngd-q-msbtn.is-active { color: var(--n-aqua); }
+.ngd .ngd-quests .ngd-q-msbtn.is-proposed { color: var(--n-gold); }
+.ngd .ngd-quests .ngd-q-msbtn.is-overdue { color: var(--n-danger); }
+.ngd .ngd-quests .ngd-q-msbtn.is-active:hover:not(:disabled) { color: var(--n-aqua); background: var(--n-aqua-soft); }
+.ngd .ngd-quests .ngd-q-msbtn.is-proposed:hover:not(:disabled) { color: var(--n-gold); background: var(--n-gold-soft); }
+.ngd .ngd-quests .ngd-q-msbtn.is-overdue:hover:not(:disabled) { color: var(--n-danger); background: var(--n-danger-soft); }
+.ngd .ngd-quests .ngd-q-mainfoot { display: flex; align-items: center; gap: 10px; padding-top: 1px; }
+
+/* ------------------------------------------------------------------ quest cards */
+.ngd .ngd-quests .ngd-q-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+.ngd .ngd-quests .ngd-q-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 13px 15px 14px;
+  border: 1px solid var(--n-line);
+  border-radius: 15px;
+  background: linear-gradient(155deg, rgba(21, 30, 50, 0.74), rgba(9, 14, 26, 0.86));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.ngd .ngd-quests .ngd-q-card:hover { border-color: rgba(231, 189, 121, 0.2); }
+.ngd .ngd-quests .ngd-q-card.is-proposed { border-color: var(--n-line); }
+.ngd .ngd-quests .ngd-q-card.is-active {
+  border-color: rgba(123, 217, 208, 0.19);
+  background: linear-gradient(155deg, rgba(17, 33, 46, 0.8), rgba(8, 16, 28, 0.88));
+}
+.ngd .ngd-quests .ngd-q-card.is-active::before,
+.ngd .ngd-quests .ngd-q-card.is-overdue::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 20px;
+  width: 2px;
+  height: 22px;
+  border-radius: 2px;
+  background: var(--n-aqua);
+  box-shadow: 0 0 10px rgba(123, 217, 208, 0.55);
+}
+.ngd .ngd-quests .ngd-q-card.is-overdue { border-color: rgba(238, 141, 153, 0.21); }
+.ngd .ngd-quests .ngd-q-card.is-overdue::before { background: var(--n-danger); box-shadow: 0 0 10px rgba(238, 141, 153, 0.5); }
+.ngd .ngd-quests .ngd-q-card.is-done {
+  border-color: rgba(231, 189, 121, 0.24);
+  background: linear-gradient(155deg, rgba(33, 30, 35, 0.88), rgba(12, 14, 24, 0.9));
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.16), inset 0 0 0 1px rgba(231, 189, 121, 0.055);
+}
+.ngd .ngd-quests .ngd-q-seal {
+  position: absolute;
+  top: 11px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  transform: rotate(-8deg);
+  border: 1px solid rgba(231, 189, 121, 0.45);
+  background: radial-gradient(circle at 32% 26%, #c66575, #7a2c3a 70%);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34), inset 0 0 0 2px rgba(231, 189, 121, 0.14);
+  color: var(--n-gold-hi);
+  font-family: var(--n-serif);
+  font-size: calc(12px * var(--ui-scale));
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+.ngd .ngd-quests .ngd-q-cardbody { display: flex; flex-direction: column; gap: 9px; flex: 1; min-width: 0; }
+.ngd .ngd-quests .ngd-q-cardtop { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ngd .ngd-quests .ngd-q-card.is-done .ngd-q-cardtop { padding-right: 34px; }
+.ngd .ngd-quests .ngd-q-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.ngd .ngd-quests .ngd-q-cardtitle {
+  font-family: var(--n-serif);
+  font-size: calc(16.5px * var(--ui-scale));
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1.4;
+  color: var(--n-ink);
+  overflow-wrap: anywhere;
+}
+.ngd .ngd-quests .ngd-q-desc {
+  font-size: calc(11.5px * var(--ui-scale));
+  line-height: 1.68;
+  color: var(--n-muted);
+  overflow-wrap: anywhere;
+}
+.ngd .ngd-quests .ngd-q-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 1px;
+}
+.ngd .ngd-quests .ngd-q-attrs { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; min-width: 0; }
+.ngd .ngd-quests .ngd-q-attr {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--n-mono);
+  font-size: calc(10px * var(--ui-scale));
+  line-height: 1.5;
+  color: var(--n-text);
+  white-space: nowrap;
+}
+.ngd .ngd-quests .ngd-q-attr i { flex: 0 0 5px; width: 5px; height: 5px; border-radius: 50%; }
+.ngd .ngd-quests .ngd-q-attr em { font-style: normal; color: var(--n-muted); }
+.ngd .ngd-quests .ngd-q-attr.is-sub { color: var(--n-muted); }
+.ngd .ngd-quests .ngd-q-attr.is-sub em { color: var(--n-faint); }
+.ngd .ngd-quests .ngd-q-attrsep { color: var(--n-faint); font-family: var(--n-mono); font-size: calc(9px * var(--ui-scale)); line-height: 1; }
+.ngd .ngd-quests .ngd-q-diff { display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.ngd .ngd-quests .ngd-q-diff em {
+  font-style: normal;
+  font-family: var(--n-mono);
+  font-size: calc(9px * var(--ui-scale));
+  color: var(--n-faint);
+  font-variant-numeric: tabular-nums;
+}
+.ngd .ngd-quests .ngd-q-stars { display: inline-flex; align-items: center; gap: 1px; font-size: calc(11px * var(--ui-scale)); line-height: 1; letter-spacing: 0; }
+.ngd .ngd-quests .ngd-q-star { color: rgba(255, 255, 255, 0.12); }
+.ngd .ngd-quests .ngd-q-star.is-on { color: var(--n-gold); }
+.ngd .ngd-quests .ngd-q-star.is-half {
+  background: linear-gradient(90deg, var(--n-gold) 50%, rgba(255, 255, 255, 0.13) 50%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.ngd .ngd-quests .ngd-q-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; min-height: 14px; }
+.ngd .ngd-quests .ngd-q-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--n-mono);
+  font-size: calc(9px * var(--ui-scale));
+  line-height: 1.5;
+  color: var(--n-faint);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ngd .ngd-quests .ngd-q-meta-item.is-streak { color: var(--n-ember, #e2795e); }
+.ngd .ngd-quests .ngd-q-meta-item.is-streak.is-hot { color: var(--n-gold); }
+.ngd .ngd-quests .ngd-q-meta-item.is-deadline.is-overdue { color: var(--n-danger); }
+.ngd .ngd-quests .ngd-q-meta-item.is-doneat { margin-left: auto; }
+
+/* go-home action (quiet button, tinted per status) */
+.ngd .ngd-quests .ngd-q-gofoot { display: flex; }
+.ngd .ngd-quests .ngd-q-go { height: 32px; border-radius: 9px; font-size: calc(11px * var(--ui-scale)); letter-spacing: 0.03em; gap: 5px; }
+.ngd .ngd-quests .ngd-q-go.is-proposed { color: var(--n-gold); background: rgba(231, 189, 121, 0.06); border-color: rgba(231, 189, 121, 0.24); }
+.ngd .ngd-quests .ngd-q-go.is-active { color: var(--n-aqua); background: rgba(123, 217, 208, 0.07); border-color: rgba(123, 217, 208, 0.28); }
+.ngd .ngd-quests .ngd-q-go.is-overdue { color: var(--n-danger); background: rgba(238, 141, 153, 0.07); border-color: rgba(238, 141, 153, 0.28); }
+.ngd .ngd-quests .ngd-q-go.is-proposed:hover:not(:disabled) { color: var(--n-gold); background: rgba(231, 189, 121, 0.12); border-color: rgba(231, 189, 121, 0.42); }
+.ngd .ngd-quests .ngd-q-go.is-active:hover:not(:disabled) { color: var(--n-aqua); background: rgba(123, 217, 208, 0.13); border-color: rgba(123, 217, 208, 0.45); }
+.ngd .ngd-quests .ngd-q-go.is-overdue:hover:not(:disabled) { color: var(--n-danger); background: rgba(238, 141, 153, 0.13); border-color: rgba(238, 141, 153, 0.45); }
+
+/* done-card footer */
+.ngd .ngd-quests .ngd-q-donefoot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 1px;
+  padding-top: 9px;
+  border-top: 1px solid var(--n-line);
+}
+.ngd .ngd-quests .ngd-q-doneactions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ngd .ngd-quests .ngd-q-repeatbtn { color: var(--n-aqua); gap: 5px; }
+.ngd .ngd-quests .ngd-q-repeatbtn:hover:not(:disabled) { color: var(--n-aqua); background: var(--n-aqua-soft); }
+.ngd .ngd-quests .ngd-q-detailtoggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--n-muted);
+  font-size: calc(9.5px * var(--ui-scale));
+  line-height: 1.5;
+  white-space: nowrap;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.ngd .ngd-quests .ngd-q-detailtoggle:hover { color: var(--n-text); background: rgba(255, 255, 255, 0.045); }
+.ngd .ngd-quests .ngd-q-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--n-line);
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.15);
+}
+.ngd .ngd-quests .ngd-q-reason { font-size: calc(10px * var(--ui-scale)); line-height: 1.7; color: var(--n-muted); overflow-wrap: anywhere; }
+.ngd .ngd-quests .ngd-q-reason > span {
+  display: inline-block;
+  margin-right: 7px;
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  color: var(--n-gold);
+  letter-spacing: 0.08em;
+}
+.ngd .ngd-quests .ngd-q-detailfoot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.ngd .ngd-quests .ngd-q-detailhint { flex: 1; min-width: 130px; font-size: calc(9px * var(--ui-scale)); line-height: 1.6; color: var(--n-faint); }
+.ngd .ngd-quests .ngd-q-disputebtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  padding: 4px 9px;
+  border: 1px solid var(--n-line-strong);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--n-text);
+  font-size: calc(9.5px * var(--ui-scale));
+  line-height: 1.5;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+}
+.ngd .ngd-quests .ngd-q-disputebtn:hover:not(:disabled) { border-color: var(--n-rose-line); background: var(--n-rose-soft); color: var(--n-rose); }
+.ngd .ngd-quests .ngd-q-disputebtn:disabled { opacity: 0.45; }
+
+/* completed fold + older note */
+.ngd .ngd-quests .ngd-q-fold { margin-top: 1px; }
+.ngd .ngd-quests .ngd-q-fold.is-collapse { display: flex; justify-content: center; }
+.ngd .ngd-quests .ngd-q-foldbtn {
+  height: 34px;
+  border-color: var(--n-line-strong);
+  background: rgba(255, 255, 255, 0.022);
+  color: var(--n-muted);
+  font-size: calc(10px * var(--ui-scale));
+  gap: 5px;
+}
+.ngd .ngd-quests .ngd-q-foldbtn:hover:not(:disabled) { color: var(--n-text); border-color: rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.05); }
+.ngd .ngd-quests .ngd-q-collapsebtn { color: var(--n-faint); font-size: calc(9.5px * var(--ui-scale)); gap: 4px; }
+.ngd .ngd-quests .ngd-q-oldernote {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 3px 0 0;
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  letter-spacing: 0.03em;
+  color: var(--n-faint);
+}
+.ngd .ngd-quests .ngd-q-oldernote b { color: var(--n-muted); font-weight: 600; }
+
+/* ------------------------------------------------------------------ archive head / tools */
+.ngd .ngd-quests .ngd-q-archhead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding-top: 1px; }
+.ngd .ngd-quests .ngd-q-archkicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  font-weight: 600;
+  letter-spacing: 0.17em;
+  color: var(--n-gold);
+  text-transform: uppercase;
+}
+.ngd .ngd-quests .ngd-q-archtitle {
+  font-family: var(--n-serif);
+  font-size: calc(20px * var(--ui-scale));
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  line-height: 1.3;
+  color: var(--n-ink);
+}
+.ngd .ngd-quests .ngd-q-archsub { margin-top: 4px; font-size: calc(11px * var(--ui-scale)); line-height: 1.6; color: var(--n-muted); }
+.ngd .ngd-quests .ngd-q-archcount {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding-bottom: 3px;
+  font-family: var(--n-mono);
+  font-size: calc(9px * var(--ui-scale));
+  letter-spacing: 0.03em;
+  color: var(--n-faint);
+  white-space: nowrap;
+}
+.ngd .ngd-quests .ngd-q-archcount b {
+  font-size: calc(13px * var(--ui-scale));
+  font-weight: 600;
+  color: var(--n-gold);
+  font-variant-numeric: tabular-nums;
+}
+
+.ngd .ngd-quests .ngd-q-archtools { display: flex; align-items: center; gap: 9px; }
+.ngd .ngd-quests .ngd-q-searchform { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.ngd .ngd-quests .ngd-q-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  max-width: 440px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--n-line-strong);
+  border-radius: 9px;
+  background: rgba(4, 8, 16, 0.58);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+.ngd .ngd-quests .ngd-q-search:focus-within {
+  border-color: rgba(231, 189, 121, 0.48);
+  box-shadow: 0 0 0 3px rgba(231, 189, 121, 0.08);
+  background: rgba(5, 10, 20, 0.82);
+}
+.ngd .ngd-quests .ngd-q-searchicon { flex: 0 0 auto; color: var(--n-faint); }
+.ngd .ngd-quests .ngd-q-searchinput {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--n-text);
+  font-size: calc(11.5px * var(--ui-scale));
+}
+.ngd .ngd-quests .ngd-q-searchinput::placeholder { color: var(--n-faint); }
+.ngd .ngd-quests .ngd-q-searchclear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--n-muted);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.ngd .ngd-quests .ngd-q-searchclear:hover { background: rgba(255, 255, 255, 0.11); color: var(--n-ink); }
+.ngd .ngd-quests .ngd-q-searchbtn { height: 36px; padding: 0 14px; flex: 0 0 auto; }
+
+.ngd .ngd-quests .ngd-q-filterrow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.ngd .ngd-quests .ngd-q-filterlabel {
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  letter-spacing: 0.15em;
+  color: var(--n-faint);
+}
+.ngd .ngd-quests .ngd-q-filtermeta {
+  margin-left: auto;
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  letter-spacing: 0.03em;
+  color: var(--n-faint);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ archive list */
+.ngd .ngd-quests .ngd-q-archivegroup { display: flex; flex-direction: column; gap: 8px; }
+.ngd .ngd-quests .ngd-q-month { display: flex; align-items: center; gap: 9px; padding: 0 2px; }
+.ngd .ngd-quests .ngd-q-monthlabel {
+  font-family: var(--n-serif);
+  font-size: calc(14px * var(--ui-scale));
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  line-height: 1.4;
+  color: var(--n-gold);
+  white-space: nowrap;
+}
+.ngd .ngd-quests .ngd-q-monthline { flex: 1; height: 1px; background: linear-gradient(90deg, rgba(231, 189, 121, 0.17), transparent); }
+.ngd .ngd-quests .ngd-q-monthcount {
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  color: var(--n-faint);
+  white-space: nowrap;
+}
+.ngd .ngd-quests .ngd-q-archpanel {
+  overflow: hidden;
+  border: 1px solid var(--n-line);
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(20, 29, 48, 0.56), rgba(9, 14, 26, 0.68));
+}
+.ngd .ngd-quests .ngd-q-archrow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--n-line);
+  transition: background-color 0.15s ease;
+}
+.ngd .ngd-quests .ngd-q-archrow:first-child { border-top: 0; }
+.ngd .ngd-quests .ngd-q-archrow:hover { background: rgba(255, 255, 255, 0.025); }
+.ngd .ngd-quests .ngd-q-archseal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 31px;
+  width: 31px;
+  height: 31px;
+  border: 1px solid rgba(231, 189, 121, 0.3);
+  border-radius: 50%;
+  background: var(--n-gold-soft);
+  color: var(--n-gold);
+  font-family: var(--n-serif);
+  font-size: calc(12px * var(--ui-scale));
+  font-weight: 600;
+  line-height: 1;
+}
+.ngd .ngd-quests .ngd-q-archmain { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.ngd .ngd-quests .ngd-q-archrowtitle {
+  font-family: var(--n-serif);
+  font-size: calc(13.5px * var(--ui-scale));
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.5;
+  color: var(--n-ink);
+  overflow-wrap: anywhere;
+}
+.ngd .ngd-quests .ngd-q-archmeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  line-height: 1.5;
+  color: var(--n-faint);
+  font-variant-numeric: tabular-nums;
+}
+.ngd .ngd-quests .ngd-q-archmeta .ngd-badge { height: 19px; padding: 0 7px; font-size: calc(8px * var(--ui-scale)); }
+.ngd .ngd-quests .ngd-q-archmetadot { opacity: 0.55; }
+.ngd .ngd-quests .ngd-q-archdiff { display: inline-flex; align-items: center; gap: 4px; }
+.ngd .ngd-quests .ngd-q-archdiff .ngd-q-stars { font-size: calc(9px * var(--ui-scale)); }
+.ngd .ngd-quests .ngd-q-archdetails {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px 10px;
+  min-width: 0;
+  line-height: 1.6;
+}
+.ngd .ngd-quests .ngd-q-archattrs { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; flex: 0 0 auto; }
+.ngd .ngd-quests .ngd-q-archattrs .ngd-q-attr { font-size: calc(9px * var(--ui-scale)); color: var(--n-muted); }
+.ngd .ngd-quests .ngd-q-archattrs .ngd-q-attr em { color: var(--n-faint); }
+.ngd .ngd-quests .ngd-q-archreason {
+  flex: 1 1 140px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(9.5px * var(--ui-scale));
+  color: var(--n-faint);
+}
+.ngd .ngd-quests .ngd-q-archaction { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; }
+.ngd .ngd-quests .ngd-q-archrepeat { height: 28px; padding: 0 10px; gap: 5px; color: var(--n-aqua); border-color: var(--n-aqua-line); background: var(--n-aqua-soft); }
+.ngd .ngd-quests .ngd-q-archrepeat:hover:not(:disabled) { color: var(--n-aqua); border-color: rgba(123, 217, 208, 0.46); background: rgba(123, 217, 208, 0.16); }
+
+/* load more / end */
+.ngd .ngd-quests .ngd-q-loadmore { display: flex; justify-content: center; padding-top: 2px; }
+.ngd .ngd-quests .ngd-q-loadmorebtn { min-width: 200px; height: 34px; color: var(--n-muted); gap: 5px; font-size: calc(10px * var(--ui-scale)); }
+.ngd .ngd-quests .ngd-q-end {
+  padding: 3px 0 2px;
+  text-align: center;
+  font-family: var(--n-mono);
+  font-size: calc(8.5px * var(--ui-scale));
+  letter-spacing: 0.06em;
+  color: var(--n-faint);
+}
+
+/* ------------------------------------------------------------------ responsive */
+@media (max-width: 1320px) {
+  .ngd .ngd-quests .ngd-q-summary-note { display: none; }
+}
+@media (max-width: 1080px) {
+  .ngd .ngd-quests .ngd-q-grid { grid-template-columns: 1fr; }
+  .ngd .ngd-quests .ngd-q-archreason { white-space: normal; overflow: visible; text-overflow: clip; flex-basis: 100%; }
+}
+@media (max-width: 920px) {
+  .ngd .ngd-quests .ngd-q-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ngd .ngd-quests .ngd-q-archhead { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .ngd .ngd-quests .ngd-q-mainhead { flex-direction: column; gap: 4px; }
+  .ngd .ngd-quests .ngd-q-maincount { margin-top: 0; }
+  .ngd .ngd-quests .ngd-q-filtermeta { margin-left: 0; flex-basis: 100%; }
+}

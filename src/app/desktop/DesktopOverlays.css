@@ -1,0 +1,31 @@
+.ngd-dialog-msg { font-size: calc(12.5px * var(--ui-scale)); line-height: 1.75; color: var(--n-text); white-space: pre-wrap; }
+.ngd-lightbox { position: fixed; inset: 0; z-index: 1600; display: flex; align-items: center; justify-content: center; padding: 40px; background: rgba(2, 4, 9, 0.9); animation: ngd-fade-in 0.18s ease both; }
+.ngd-lightbox img { max-width: min(1100px, 92vw); max-height: 88vh; border-radius: 14px; box-shadow: 0 30px 100px rgba(0, 0, 0, 0.66); object-fit: contain; }
+.ngd-lightbox-close { position: fixed; top: 24px; right: 26px; width: 38px !important; height: 38px !important; border: 1px solid var(--n-line-strong) !important; background: rgba(12, 18, 32, 0.7) !important; color: var(--n-ink) !important; }
+
+.ngd-palette-scrim { align-items: flex-start; padding-top: 15vh; }
+.ngd-palette { width: 560px; max-width: calc(100vw - 64px); border: 1px solid rgba(231, 189, 121, 0.26); border-radius: 16px; background: linear-gradient(160deg, #121a2c, #0a1020); box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6); overflow: hidden; animation: ngd-pop 0.2s cubic-bezier(0.18, 0.82, 0.25, 1) both; }
+.ngd-palette-input { display: flex; align-items: center; gap: 10px; height: 50px; padding: 0 16px; border-bottom: 1px solid var(--n-line); color: var(--n-muted); }
+.ngd-palette-input input { flex: 1; height: 100%; background: transparent; border: 0; outline: 0; font-size: calc(14px * var(--ui-scale)); color: var(--n-ink); }
+.ngd-palette-input input::placeholder { color: var(--n-faint); }
+.ngd-palette-input kbd { font-family: var(--n-mono); font-size: calc(8px * var(--ui-scale)); padding: 2px 5px; border-radius: 4px; border: 1px solid var(--n-line); color: var(--n-faint); }
+.ngd-palette-list { max-height: 360px; padding: 8px; overflow-y: auto; }
+.ngd-palette-empty { padding: 20px; text-align: center; color: var(--n-faint); font-size: calc(12px * var(--ui-scale)); }
+.ngd-palette-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 0 11px; border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--n-text); text-align: left; font-size: calc(12.5px * var(--ui-scale)); }
+.ngd-palette-item.is-on { background: rgba(231, 189, 121, 0.1); border-color: rgba(231, 189, 121, 0.22); color: var(--n-ink); }
+.ngd-palette-item span { flex: 1; }
+.ngd-palette-item kbd { font-family: var(--n-mono); font-size: calc(8.5px * var(--ui-scale)); color: var(--n-faint); }
+.ngd-palette-item svg { color: var(--n-faint); }
+
+.ngd-ceremony { position: fixed; inset: 0; z-index: 1400; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(19, 13, 23, 0.5), rgba(2, 4, 9, 0.78)); animation: ngd-fade-in 0.3s ease both; }
+.ngd-ceremony-card { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 460px; padding: 32px 54px 26px; border: 1px solid rgba(231, 189, 121, 0.34); border-radius: 26px; background: radial-gradient(ellipse at 50% 24%, rgba(237, 187, 109, 0.14), transparent 64%), linear-gradient(160deg, #1a1723, #0d0d17); box-shadow: 0 30px 100px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 237, 200, 0.1); animation: ngd-ceremony-in 0.45s cubic-bezier(0.18, 0.82, 0.25, 1) both; }
+@keyframes ngd-ceremony-in { from { opacity: 0; transform: translateY(10px) scale(0.94); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.ngd-ceremony-card.is-rank { min-width: 500px; animation: ngd-ceremony-in 0.45s cubic-bezier(0.18, 0.82, 0.25, 1) both, ngd-rank-glow 1.4s ease-in-out 0.2s infinite alternate; }
+@keyframes ngd-rank-glow { from { box-shadow: 0 30px 100px rgba(0, 0, 0, 0.6), 0 0 60px rgba(231, 189, 121, 0.06); } to { box-shadow: 0 30px 100px rgba(0, 0, 0, 0.6), 0 0 90px rgba(231, 189, 121, 0.16); } }
+.ngd-ceremony-title { margin-top: 14px; font-family: var(--n-serif); font-size: calc(22px * var(--ui-scale)); letter-spacing: 0.12em; color: var(--n-ink); }
+.ngd-ceremony-seal { display: flex; align-items: center; justify-content: center; width: 112px; height: 112px; margin: 20px 0 13px; border-radius: 50%; border: 2px solid rgba(231, 189, 121, 0.56); background: radial-gradient(circle at 35% 28%, #5a3527, #241413 68%); box-shadow: 0 0 0 7px rgba(231, 189, 121, 0.07), 0 0 36px rgba(231, 189, 121, 0.2); color: var(--n-gold-hi); font-family: var(--n-serif); font-size: calc(42px * var(--ui-scale)); font-weight: 600; }
+.ngd-ceremony-card.is-level .ngd-ceremony-seal { width: auto; height: auto; border-radius: 99px; padding: 10px 26px; font-family: var(--n-mono); font-size: calc(30px * var(--ui-scale)); border-width: 1px; }
+.ngd-ceremony-from { font-family: var(--n-mono); font-size: calc(12px * var(--ui-scale)); letter-spacing: 0.08em; color: var(--n-gold); }
+.ngd-ceremony-gold { margin-top: 10px; font-family: var(--n-mono); font-size: calc(12px * var(--ui-scale)); color: var(--n-gold-hi); }
+.ngd-ceremony-items { margin-top: 8px; font-size: calc(11px * var(--ui-scale)); color: var(--n-muted); }
+.ngd-ceremony-hint { margin-top: 20px; font-size: calc(9px * var(--ui-scale)); color: var(--n-faint); letter-spacing: 0.08em; }

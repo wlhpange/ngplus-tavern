@@ -13,6 +13,8 @@ export const masters = sqliteTable("masters", {
   name: text("name").notNull(),
   personaJson: text("persona_json").notNull(),
   avatar: text("avatar"),
+  /** 暗面立绘文件名（R18 备选肖像，存于 data/avatars/）；NULL = 未设置 */
+  avatarAlt: text("avatar_alt"),
   /** 形象参数（像素小人 descriptor JSON 字符串）；NULL = 未设置 */
   sprite: text("sprite"),
   isOfficial: integer("is_official").notNull().default(0),

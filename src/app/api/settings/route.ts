@@ -20,8 +20,28 @@ import { buildScenePrompt, generateImage, ImageBackendError, MFLUX_MODELS } from
 import { registerImageRun, finishImageRun, cancelImageRun } from "@/server/image/jobs";
 import { assetUrl, saveScene } from "@/server/assets";
 import { randomUUID } from "node:crypto";
+import type { Db } from "@/server/db";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Every settings mutation returns this same complete snapshot. The native
+ * client decodes it as one `SettingsState` after switchProvider/saveRp/etc.;
+ * returning only `getLlmConfigState()` (as this route used to do for `save`)
+ * made those mutations look like a decode error even though the write landed.
+ */
+function fullSettingsState(db: Db, userId: string) {
+  return {
+    ...getLlmConfigState(db),
+    rp: getRpSettings(db),
+    image: getImageConfig(db),
+    imageModels: MFLUX_MODELS.map((m) => ({ id: m.id, label: m.label })),
+    chatMasterId: getChatMasterSetting(db, userId),
+    chatMasterEffectiveId: getChatMasterId(db, userId),
+    activeMasterId: getActiveMasterId(db, userId),
+    masters: listSelectableMasters(db, userId).map((m) => ({ id: m.id, name: m.name })),
+  };
+}
 
 /**
  * 模型设置（V1.5，P11 简化）：参考开源智能体应用的自定义模型设置。
@@ -34,17 +54,7 @@ export const dynamic = "force-dynamic";
  */
 export async function GET() {
   const { db, userId } = bootstrap();
-  return NextResponse.json({
-    ...getLlmConfigState(db),
-    rp: getRpSettings(db),
-    image: getImageConfig(db),
-    imageModels: MFLUX_MODELS.map((m) => ({ id: m.id, label: m.label })),
-    // P12 聊天（酒馆）会长：显式设置（null=跟随）+ 生效 id + 可选会长列表
-    chatMasterId: getChatMasterSetting(db, userId),
-    chatMasterEffectiveId: getChatMasterId(db, userId),
-    activeMasterId: getActiveMasterId(db, userId),
-    masters: listSelectableMasters(db, userId).map((m) => ({ id: m.id, name: m.name })),
-  });
+  return NextResponse.json(fullSettingsState(db, userId));
 }
 
 export async function POST(req: NextRequest) {
@@ -70,20 +80,12 @@ export async function POST(req: NextRequest) {
   if (body.action === "saveChatMaster") {
     const ok = setChatMaster(db, userId, body.chatMasterId ?? null);
     if (!ok) return NextResponse.json({ error: "会长不存在或已归档" }, { status: 400 });
-    return NextResponse.json({
-      ...getLlmConfigState(db),
-      rp: getRpSettings(db),
-      image: getImageConfig(db),
-      chatMasterId: getChatMasterSetting(db, userId),
-      chatMasterEffectiveId: getChatMasterId(db, userId),
-      activeMasterId: getActiveMasterId(db, userId),
-      masters: listSelectableMasters(db, userId).map((m) => ({ id: m.id, name: m.name })),
-    });
+    return NextResponse.json(fullSettingsState(db, userId));
   }
   // P4 R18 内容开关
   if (body.action === "saveRp") {
-    const rp = setRpEnabled(db, body.rpEnabled === true);
-    return NextResponse.json({ ...getLlmConfigState(db), rp });
+    setRpEnabled(db, body.rpEnabled === true);
+    return NextResponse.json(fullSettingsState(db, userId));
   }
 
   if (body.action === "save") {
@@ -94,7 +96,7 @@ export async function POST(req: NextRequest) {
       ...(body.baseUrl !== undefined ? { baseUrl: body.baseUrl } : {}),
       ...(body.apiKey !== undefined ? { apiKey: body.apiKey } : {}),
     });
-    return NextResponse.json(getLlmConfigState(db));
+    return NextResponse.json(fullSettingsState(db, userId));
   }
 
   if (body.action === "test") {
@@ -159,8 +161,8 @@ export async function POST(req: NextRequest) {
 
   // 本地生图（情景配图）：保存设置
   if (body.action === "saveImage") {
-    const image = setImageSettings(db, body.image ?? {});
-    return NextResponse.json({ ...getLlmConfigState(db), image });
+    setImageSettings(db, body.image ?? {});
+    return NextResponse.json(fullSettingsState(db, userId));
   }
 
   // 本地生图：停止正在进行的测试生图（kill 后台 mflux 进程）

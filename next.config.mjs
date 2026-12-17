@@ -5,6 +5,8 @@
 const NODE_EXTERNALS = ["better-sqlite3", "node-cron", "sharp"];
 
 const nextConfig = {
+  // 仅 macOS 桌面打包时生成 standalone 自包含服务（不影响现有 Web 启动方式）
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" } : {}),
   experimental: {
     // 服务端组件外部化（App Router 的常规路径）
     serverComponentsExternalPackages: NODE_EXTERNALS,

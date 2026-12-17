@@ -27,6 +27,8 @@ export interface MasterCard {
   persona: PersonaJson;
   /** 会长头像文件名（存于 data/avatars/）；null = 用名字首字兜底 */
   avatar: string | null;
+  /** 暗面立绘文件名（R18 备选肖像，存于 data/avatars/）；null = 未设置 */
+  avatarAlt: string | null;
   /** 像素小人形象参数（descriptor JSON 字符串）；null = 未设置 */
   sprite: string | null;
   isOfficial: boolean;
@@ -68,6 +70,7 @@ export function listSelectableMasters(db: Db, userId: string): MasterCard[] {
   name: m.name,
   persona: parseCard(m.personaJson),
   avatar: m.avatar ?? null,
+  avatarAlt: m.avatarAlt ?? null,
   sprite: m.sprite ?? null,
   isOfficial: m.isOfficial === 1,
   isCustom: m.ownerId != null,
@@ -510,6 +513,30 @@ export function setMasterAvatar(
   return res.changes > 0;
 }
 
+/**
+ * 设置 / 清除会长的暗面立绘（R18 备选肖像，同样存于 data/avatars/）。
+ * 官方与自定义会长都可设；文件真实存在性由调用方（上传接口）保证。
+ */
+export function setMasterAvatarAlt(
+  db: Db,
+  _userId: string,
+  masterId: string,
+  avatar: string | null,
+): boolean {
+  const row = db
+    .select({ id: masters.id })
+    .from(masters)
+    .where(and(eq(masters.id, masterId), isNull(masters.archivedAt)))
+    .get();
+  if (!row) return false;
+  const res = db
+    .update(masters)
+    .set({ avatarAlt: normalizeAvatarName(avatar) })
+    .where(eq(masters.id, masterId))
+    .run();
+  return res.changes > 0;
+}
+
 /** 设置 / 清除会长的像素小人形象参数（descriptor JSON 字符串） */
 export function setMasterSprite(
   db: Db,
@@ -573,6 +600,7 @@ export function archiveMaster(
     }
   }
   deleteAsset("avatar", master.avatar);
+  deleteAsset("avatar", master.avatarAlt);
   // 好感度跟着会长一起消失，避免之后重建同名会长继承旧数值
   db.delete(masterAffinity)
     .where(and(eq(masterAffinity.userId, userId), eq(masterAffinity.masterId, masterId)))

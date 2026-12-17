@@ -38,6 +38,7 @@ export async function GET() {
         id: m.id,
         name: m.name,
         avatar: assetUrl("avatar", m.avatar),
+        avatarAlt: assetUrl("avatar", m.avatarAlt),
         sprite: parseSprite(m.sprite),
         selfIntro,
         backstory: backstory === selfIntro ? "" : backstory,

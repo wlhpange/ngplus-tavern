@@ -1,0 +1,174 @@
+# 二周目协会 · macOS 桌面版（Electron）
+
+> 2026-12-17 起，桌面端由 SwiftUI 版切换为 **Electron + 全新 React/CSS 桌面渲染层**。
+> 业务、提示词、SQLite 存档、全部 API 与旧版完全共用；旧 SwiftUI 桌面实现已清理，不再随安装包分发。
+> 本版提交在 `feat/electron-desktop` 分支（基于 `main` 的 Web/PWA 基线）。
+
+![主厅 · 任务模式](screenshots/desktop/01-home-quest.jpg)
+
+同一套后端、同一份数据、同一间「夜航会馆」的视觉语言，但交互层换成了 Chromium 的原生滚动、GPU 合成与 React 的细粒度更新——不再是原 SwiftUI 列表里那种发涩的操作感。
+
+## 一页概览
+
+| | |
+|---|---|
+| 应用形态 | 单窗口 macOS App，内置 Electron 45（Chromium + Node） |
+| 渲染层 | 全新 `/desktop` App Router 路由：React 18 + 手写 CSS（`.ngd` 命名空间），不是旧移动 Web 页面 |
+| 后端 | 沿用 Next.js standalone：提示词、判定、结算、记忆、世界书、角色卡、导入导出 |
+| 数据 | `~/Library/Application Support/NgPlusGuild/data/ngplus.db`（与 SwiftUI 版同一份） |
+| 服务 | 随包 Node runtime + standalone；启动在随机 `127.0.0.1` 端口，退出时结束 |
+| 环境变量 / Key | `~/Library/Application Support/NgPlusGuild/env.local`（0600） |
+| 窗口 | 默认 1440×900，最小 1180×760；隐藏式标题栏；原生菜单 / 输入框菜单 / 文件对话框 |
+| 体积 | 约 535 MB（Electron 运行时 + 通用 Node + 后端） |
+| 构建 | `scripts/build-electron.sh --install`，ad-hoc 本地签名 |
+| 最低系统 | macOS 14+，arm64 |
+
+## 为什么要换引擎
+
+上一轮 SwiftUI 版已经把主厅静置 CPU 压到约 0.1%，但实际「操作」仍然不顺滑：滚动列表、连续输入、切换页面时的跟手感不行——这与静置 CPU 无关。与其继续修 SwiftUI 的手势/滚动模型，我们直接重做了整个呈现层：
+
+1. **内核保留**：所有业务逻辑、SQLite schema、提示词、结算、测试基线都不动，用户数据无缝继承。
+2. **外壳与界面重写**：Electron 窗口 + 全新 `/desktop` 页面体系（设计系统、布局、组件全部重写）。
+3. **手感优先**：原生 CSS 滚动（非虚拟列表手搓位移）、消息区与输入框状态隔离、消息行 `memo`、仅在 `transform`/`opacity` 上做动效，不跑 `requestAnimationFrame` 循环、不用 `backdrop-filter`、不用大范围重 blur。
+4. **桌面能力用 Electron 做**：隐藏式红绿灯标题栏、原生菜单与快捷键、系统文件对话框、原生剪贴板/中文输入法、在设置里直接保存 Key 后热重启后端。
+
+## 架构
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│                  二周目协会.app (Electron 45)                │
+│  main.cjs  单实例 · 窗口 · 菜单 · 文件对话框 · 后端守护       │
+│  preload.cjs  contextBridge → window.ngd                     │
+│                                                              │
+│  Resources/app  ── /desktop React + CSS 渲染层（1440×900）    │
+│  Resources/Backend  Next.js standalone（与旧版同一套 API）    │
+│  Resources/Runtime/node  通用 Node 24（与 better-sqlite3 同 ABI）│
+└──────────────────────────────────┬───────────────────────────┘
+                                   │ 127.0.0.1:<随机端口> (仅回环)
+                 ┌─────────────────▼──────────────────┐
+                 │  Next.js standalone + SQLite       │
+                 │  data/ngplus.db  · avatars · ...    │
+                 └────────────────────────────────────┘
+```
+
+### 启动流程
+
+1. 单实例锁；立即显示带星门的 loading 窗口（不是白屏）。
+2. 首次运行时把 `Resources/Backend` 复制到 `Application Support/NgPlusGuild/runtime-electron-<build>/`（不写只读签名包）。
+3. 如果没有存档，从 `Backend/seed-data/ngplus.db` 播种；已有数据完全不碰。
+4. 选空闲端口，用包内 Node 启动 `server.js`，把 `env.local` 的值合并进进程环境。
+5. 轮询 `/api/health`，通过后加载 `http://127.0.0.1:<port>/desktop`。
+6. 退出（⌘Q / 关闭窗口）时先 `SIGTERM` 后端，4 秒不退再 `SIGKILL`。
+
+### 主进程 IPC 桥
+
+| `window.ngd` | 用途 |
+|---|---|
+| `saveTextFile(name, content)` | 系统保存对话框写导出文件；取消返回 `false` |
+| `openPath(kind)` | 打开数据 / 日志 / 头像 / 背景 / 场景 / env 目录；日志页打开 `backend.log` |
+| `pickAvatarFromDataDir()` | 从 `data/avatars` 选已上传的图片，返回 base64 + mime |
+| `saveBuiltinKey(envName, value)` | 读写 `env.local`（保留其他键、0600），热重启后端并等健康 |
+| `onCommand(cb)` | 原生菜单命令：⌘1…9、⌘,、⌘= / ⌘− / ⌘0 |
+| `isDesktop` / `platform` | 能力探测 |
+
+## 界面与功能
+
+- **推门**：星空 / 金线拱门的第一屏，进入后新档走「择主」，已有存档直接进主厅。
+- **主厅 · 任务 / 酒馆**：同一页双模式。任务模式接委托与结算，酒馆模式按会话保留开场白、背景与对白；SSE 流式回复；可删消息、为单条消息配图并轮询结果、换开场白、编辑开场白；右栏是会长肖像、冒险者数据、最近委托 / 对话卷宗。
+- **会长与夜航肖像**：常服 `avatar`、暗面 `avatar_alt`，无图时用金线星象牌兜底；暗面仅在 R18 内容开启时显示；可上传、移除、从数据目录找回头像；开场白编辑、新建/导入/删除会长、onboarding 择主都在这一页。
+- **委托告示板**：任务档案、筛选、详情、完成/部分完成、接取/放弃、取消与结算；新建委托；历史归档筛选。
+- **冒险者档案**：段位徽章、等级与经验、六维星图与属性条、称号、图鉴、每周讨伐、金币账本、导出 CSV / Markdown。
+- **协会商店**：金币、商品列表、解锁/购买确认；**技能星图**：技能节点、购买、条件分支。
+- **世界书**：词条增删改、分类/启用、排序、搜索；**记忆书**：生理/情感/事实/关系等记忆、编辑/删除、按会话筛选。
+- **聊天记录**：搜索（防抖）、筛选、日期跳转、时间线、结算详情与旧档案。
+- **协会设置**：协会（界面字号、R18、聊天模式会长、冒险者卡、音效）；模型与渠道（3 个渠道、Key、测试连接）；情景配图（17 个字段、测试生图）；数据与备份（路径打开、备份清单）。字号在 100%–140% 之间实时生效（默认 118%，`⌘ = / − / 0`），仅缩放文字。
+- **全局**：⌘K 命令面板、Toast、确认 / 输入弹层、灯箱、结算 / 晋段仪式、错误页；所有文案中文。
+
+## 设计系统 · 夜航会馆
+
+- 深墨蓝黑底 + 金色主线 + 青玉点光 + 少量紫/玫角色彩；宋体标题 + 等宽小标 + 清晰正文。
+- 所有样式限定在 `.ngd` 与 `.ngd-*`，字号统一走 `calc(Npx * var(--ui-scale))`。
+- 侧栏 236px；主内容区；右栏 292px；1440×900 下主厅不出现横向滚动。
+- 静态 76 颗星 + 极轻的 CSS 闪烁/偶发流星（仅 opacity/transform 的合成器动画）。
+- 可在「设置 → 协会 → 界面字号」或快捷键调节；140% 下仍保持单栏、无重叠。
+
+## 构建与安装
+
+```bash
+pnpm install
+scripts/build-electron.sh --install
+# 等价于脚本里的：NEXT_OUTPUT=standalone node scripts/build.mjs → 组装 .app → ad-hoc 签名 → 安装
+```
+
+- 产物：`dist/二周目协会.app`；安装到 `/Applications/二周目协会.app`（会替换旧版）。
+- 本次最终构建标签：`2026121721`（`/Applications/二周目协会.app` 即此版本）。
+- 脚本会生成干净的 `Backend/seed-data/ngplus.db`，不触碰用户真实数据。
+- 构建后可设置 `NGPLUS_BUILD_TAG` 区分运行时缓存（`runtime-electron-<tag>`）。
+- 开发预览：先 `pnpm dev`（或指定端口），再 `NGPLUS_DEV_URL=http://127.0.0.1:39002/desktop pnpm desktop:dev`。
+- QA 环境变量：`NGPLUS_DATA_DIR`、`NGPLUS_ENV_FILE`、`NGPLUS_APP_SUPPORT`、`NGPLUS_INITIAL_PAGE`、`NGPLUS_INITIAL_TAB`、`NGPLUS_INITIAL_MODE`、`NGPLUS_QA_TEXT_SCALE`。
+
+## 数据与安全
+
+- 单用户、本机运行；后端只监听 `127.0.0.1`；应用没有登录，**不要**把服务暴露公网。
+- 不携带任何真实 API Key；Key 只在 `env.local`（0600）或本机数据库中。**写进项目根 `.env.local` 的 Key 不会自动被桌面版读取**——桌面版用 `Application Support` 里的 `env.local`，设置页「模型与渠道」可填。
+- 与 SwiftUI 版共用 `NgPlusGuild` 数据目录，所以旧存档自动继承；但**不要同时运行两个版本**（构建脚本会替换旧 app；数据路径一致）。
+- 首次启动不碰已有 `data/`；QA 一律用临时 `NGPLUS_DATA_DIR`。
+
+## 验证与手感
+
+最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121721)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：48 个文件 / 488 条通过；`pnpm exec tsc --noEmit`：0 错。
+
+### 安装版 Electron 真机（Playwright `_electron`，1440×900）
+
+- **全页巡检**：主厅任务 / 酒馆、委托、角色、商店、技能、世界书、记忆书、记录、会长、设置（4 个页签）均无 console error / pageerror、无横向溢出、无占位文本。
+- **冷启动 onboarding**（全新空数据目录，自动播种）：推门 → 择主（4 卡）→「选 TA 执掌」→ 主厅；「先不选，直接进门」→ 主厅。两条路径都无错误。
+- **桥接**：系统保存导出、从 `data/avatars` 选头像、打开数据 / 日志 / env 路径；`saveBuiltinKey` 写入 env.local（0600）→ 同端口热重启后端 → `/api/settings` 返回 `hasKey:true` 与掩码；设置页 UI 也真实验证「保存并应用」→ 重启 →「清除本机 Key」→ 确认 → 重启。期间修复了「重启误换随机端口导致页面 `Failed to fetch`」的真机 bug。
+- **对话**：mock OpenAI 兼容服务；酒馆 / 任务两模式各真发一条：SSE 增量先出现在流式气泡（观测到 partialLen 48），完成后落库并进入时间线（7→9 / 8→10），无 error UI / console error。
+- **真实存档副本**：5 位会长（含长名自定义会长与头像）、当前会长、opencode-go + hasKey、R18 开启、onboarding 完成均正常；首页 / 会长 / 角色 / 记录 / 设置模型无错误。原目录只读未写，QA 副本已清理。
+- **字号与布局**：全页 140% 字号无横向溢出；共享 `.ngd-btn` 优先级已用 `:where()` 统一修复，金色按钮为深色字正确字号；140% 下侧栏品牌 / 等级 / 长会长名均正常。
+- **菜单**：应用菜单为 二周目协会 / 编辑 / 前往 / 显示 / 窗口；⌘2 → 委托、⌘9 → 会长、⌘, → 设置；显示菜单字号命令 1.18 → 1.23 → 1.18。
+
+### 帧间隔（本机高刷窗口，安装版 production 构建）
+
+同一窗口注入 rAF 采样 + PerformanceObserver longtask：
+
+| 操作 | 样本帧 | 中位数 | p95 | 最大 | longtask |
+|---|---:|---:|---:|---:|---:|
+| 静置 1.2s | 198 | 6.1ms | 6.5ms | 6.8ms | 0 |
+| 滚轮上下滚动 28 次 | 263 | 6.1ms | 6.6ms | 6.8ms | 0 |
+| 连续输入 25 字 | 166 | 6.1ms | 6.7ms | 6.9ms | 0 |
+
+（此前 dev + HMR 测试曾出现 794ms 单帧尖峰；最终 production 版本无 longtask。以上是本机高分屏刷新节奏下的实测，不是跨机器保证。）
+
+### 回归脚本
+
+- `scripts/qa-final-electron.mjs`：安装版菜单 / 桥接 / Key 重启 / 快捷键
+- `scripts/qa-final-settings-ui.mjs`：设置页真实保存 / 清除 Key
+- `scripts/qa-final-chat-mock.mjs` / `qa-final-quest-mock.mjs`：mock LLM 流式
+- `scripts/qa-final-pages-smooth.mjs`：全页巡检 + 帧间隔
+- `scripts/qa-final-realdata.mjs`：真实数据副本冒烟
+- `scripts/qa-packaged-onboarding.mjs`：全新档 onboarding（choose / skip）
+- `scripts/qa-final-docs-shots.mjs`：文档截图
+- `scripts/qa-all-pages.mjs`：Chrome 1440×900（可带 `NGD_SCALE=1.4`）
+- `scripts/qa-character.mjs`、`qa-shop-skills.mjs`、`qa-masters-*.mjs`、`qa-records.mjs`：页面级回归（子任务产出）
+- `scripts/mock-openai-server.mjs`：本地 mock LLM（39321）
+
+## 截图
+
+全 16 张 1440×900 @2x 截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)：
+
+| | |
+|---|---|
+| [00-gate](./screenshots/desktop/00-gate.jpg) · [00-onboarding](./screenshots/desktop/00-onboarding.jpg) | 推门 / 择主 |
+| [01-home-quest](./screenshots/desktop/01-home-quest.jpg) · [02-home-chat](./screenshots/desktop/02-home-chat.jpg) | 主厅 · 任务 / 酒馆 |
+| [03-quests](./screenshots/desktop/03-quests.jpg) · [04-character](./screenshots/desktop/04-character.jpg) | 委托告示板 / 冒险者档案 |
+| [05-shop](./screenshots/desktop/05-shop.jpg) · [06-skills](./screenshots/desktop/06-skills.jpg) | 协会商店 / 技能星图 |
+| [07-worldbook](./screenshots/desktop/07-worldbook.jpg) · [08-memory](./screenshots/desktop/08-memory.jpg) | 世界书 / 记忆书 |
+| [09-records](./screenshots/desktop/09-records.jpg) · [10-masters](./screenshots/desktop/10-masters.jpg) | 聊天记录 / 会长们与夜航肖像 |
+| [11-settings-general](./screenshots/desktop/11-settings-general.jpg) · [12-settings-model](./screenshots/desktop/12-settings-model.jpg) | 设置 · 协会 / 模型 |
+| [13-settings-image](./screenshots/desktop/13-settings-image.jpg) · [14-settings-data](./screenshots/desktop/14-settings-data.jpg) | 设置 · 配图 / 数据 |
+
+## 清理与归档
+
+- 旧 SwiftUI 实现已清理：`macos/` 源码、`docs/NATIVE-APP.md`、`docs/screenshots/native/` 与旧 SwiftUI 构建辅助脚本已不在仓库内；当前桌面端只维护 Electron 实现。
+- Web / PWA 页面继续保留：`pnpm dev` → `/`；Web 设计系统文档仍在 `docs/design/`，移动截图在 `docs/screenshots/`（桌面截图在 `docs/screenshots/desktop/`）。

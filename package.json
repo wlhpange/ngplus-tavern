@@ -1,6 +1,6 @@
 {
   "name": "ngplus-tavern",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "二周目协会 · NG+ Guild — 单用户、移动优先的自律养成 PWA：和 AI 会长对话，把想做的事锻造成委托。",
   "license": "SEE LICENSE IN LICENSE",
@@ -10,6 +10,8 @@
   "scripts": {
     "dev": "next dev",
     "build": "node scripts/build.mjs",
+    "build:electron": "scripts/build-electron.sh",
+    "desktop:dev": "NGPLUS_DEV_URL=http://127.0.0.1:39002/desktop electron electron/main.cjs",
     "start": "next start",
     "db:migrate": "tsx src/server/db/migrate.ts",
     "icons": "node scripts/gen-icons.mjs",
@@ -24,6 +26,7 @@
     "ai": "^7.0.97",
     "better-sqlite3": "^12.11.1",
     "drizzle-orm": "^0.44.0",
+    "lucide-react": "^1.94.0",
     "next": "^14.2.35",
     "node-cron": "^4.6.0",
     "react": "^18.3.1",
@@ -52,6 +55,8 @@
     "@types/react": "^18.3.0",
     "@types/react-dom": "^18.3.0",
     "autoprefixer": "^10.4.20",
+    "electron": "45.8.1",
+    "playwright-core": "^1.66.0",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "tsx": "^4.19.0",

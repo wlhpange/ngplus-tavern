@@ -1,0 +1,938 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDown,
+  ArrowRight,
+  Clock,
+  MessageCircle,
+  Pencil,
+  Plus,
+  ScrollText,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import "./HomePage.css";
+import { useDesktop } from "./context";
+import type {
+  ChatResponse,
+  ChatSessionSummary,
+  HistoryResponse,
+  Mode,
+  TimelineItem,
+} from "./types";
+import { dayKey, itemKey, itemTime, mergeItems } from "@/components/chat/timeline";
+import { ATTR_LABEL } from "@/lib/labels";
+import {
+  Avatar,
+  Btn,
+  IconBtn,
+  Kicker,
+  MasterPortrait,
+  ProgressBar,
+  Spinner,
+  cx,
+  fmtDate,
+} from "./ui";
+import {
+  Composer,
+  DayDivider,
+  GreetingEditorModal,
+  InlineError,
+  MessageRow,
+  SettlementRowWrap,
+} from "./HomeMessageParts";
+
+const MODE_KEY = "ngplus.chat.mode";
+const RENDER_PAGE = 60;
+const NOTICE_TTL = 30_000;
+
+interface QuestBrief {
+  id: string;
+  title: string;
+  type: string;
+  status: string;
+  difficulty: number;
+  primaryAttr: string;
+  primaryWeight: number;
+  secondaryAttr?: string | null;
+  secondaryWeight?: number | null;
+  streak?: number;
+}
+
+const QUEST_TYPE: Record<string, string> = { daily: "日常", weekly: "每周", once: "一次性", mainline: "主线", mainline_milestone: "里程碑" };
+
+function initialMode(): Mode {
+  if (typeof window === "undefined") return "quest";
+  const q = new URLSearchParams(window.location.search).get("mode");
+  if (q === "chat" || q === "quest") return q;
+  try {
+    const saved = window.localStorage.getItem(MODE_KEY);
+    if (saved === "chat" || saved === "quest") return saved;
+  } catch { /* ignore */ }
+  return "quest";
+}
+
+export default function HomePage() {
+  const ctx = useDesktop();
+  const { navigate, toast, confirm, prompt, openLightbox, refreshShell, rpEnabled } = ctx;
+
+  const [mode, setMode] = useState<Mode>(initialMode);
+  const [items, setItems] = useState<TimelineItem[] | null>(null);
+  const [streamingReply, setStreamingReply] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sendingCtx, setSendingCtx] = useState<{ mode: Mode; sessionId: string | null } | null>(null);
+  const [serverPending, setServerPending] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
+  const [greeting, setGreeting] = useState<{ greetings: string[]; currentIndex: number } | null>(null);
+  const [activeChatMasterId, setActiveChatMasterId] = useState<string | null>(null);
+  const [userSpoke, setUserSpoke] = useState(false);
+  const [masterName, setMasterName] = useState("会长");
+  const [masterAvatar, setMasterAvatar] = useState<string | null>(null);
+  const [background, setBackground] = useState<string | null>(null);
+  const [imageEnabled, setImageEnabled] = useState(false);
+  const [chatNextBefore, setChatNextBefore] = useState<number | null>(null);
+  const [chatLoadingEarlier, setChatLoadingEarlier] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(RENDER_PAGE);
+  const [showJump, setShowJump] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notices, setNotices] = useState<{ id: number; text: string }[]>([]);
+  const [sceneBusy, setSceneBusy] = useState<string | null>(null);
+  const [greetingEditorOpen, setGreetingEditorOpen] = useState(false);
+  const [bgBusy, setBgBusy] = useState(false);
+  const [quests, setQuests] = useState<QuestBrief[]>([]);
+  const [today] = useState(() => new Date());
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const bgInputRef = useRef<HTMLInputElement>(null);
+  const nearBottom = useRef(true);
+  const positioned = useRef(false);
+  const expandAnchor = useRef<number | null>(null);
+  const modeRef = useRef(mode);
+  const sessionRef = useRef(sessionId);
+  const itemsRef = useRef(items);
+  const masterNameRef = useRef(masterName);
+  const sceneBusyRef = useRef(sceneBusy);
+  const noticeSeq = useRef(0);
+  const noticeTimers = useRef<number[]>([]);
+  const showJumpRef = useRef(false);
+  modeRef.current = mode;
+  sessionRef.current = sessionId;
+  itemsRef.current = items;
+  masterNameRef.current = masterName;
+  sceneBusyRef.current = sceneBusy;
+  showJumpRef.current = showJump;
+
+  const sendingHere = sending && sendingCtx?.mode === mode && sendingCtx?.sessionId === sessionId;
+  const busy = sending || serverPending;
+
+  // Derived master / portrait for the right rail.
+  const displayMaster = useMemo(() => {
+    if (mode === "chat") {
+      const id = activeChatMasterId ?? ctx.settings?.chatMasterEffectiveId;
+      return ctx.masters.find((m) => m.id === id) ?? ctx.activeMaster;
+    }
+    return ctx.activeMaster;
+  }, [mode, activeChatMasterId, ctx.settings?.chatMasterEffectiveId, ctx.masters, ctx.activeMaster]);
+  const altURL = rpEnabled ? (displayMaster?.avatarAlt ?? null) : null;
+  const useAlt = Boolean(altURL);
+  const normalURL = displayMaster?.avatar ?? masterAvatar ?? null;
+  const portraitURL = useAlt ? altURL : normalURL;
+  const affinity = ctx.intimacyLabel || "初识";
+  const heroTags = (displayMaster?.tags ?? []).filter((t) => t !== "会长" && t !== "官方").slice(0, 3);
+  const heroIntro = displayMaster?.selfIntro ?? "";
+  const greetingMasterId = activeChatMasterId ?? ctx.settings?.chatMasterEffectiveId ?? ctx.activeMasterId ?? null;
+  const greetingMasterName = displayMaster?.name ?? masterName;
+  const bgURL = mode === "chat" && background ? background : null;
+
+  const addNotices = useCallback((texts: string[]) => {
+    const now = Date.now();
+    const next = texts.map((text) => ({ id: ++noticeSeq.current, text, at: now }));
+    setNotices((prev) => [...prev.slice(-2), ...next.map((n) => ({ id: n.id, text: n.text }))]);
+    for (const n of next) {
+      const timer = window.setTimeout(() => {
+        setNotices((prev) => prev.filter((x) => x.id !== n.id));
+      }, NOTICE_TTL);
+      noticeTimers.current.push(timer);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      noticeTimers.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  // MARK: timeline loading
+
+  const loadTimeline = useCallback((m: Mode, sess?: string | null, opts?: { quiet?: boolean }) => {
+    if (!opts?.quiet) {
+      setItems(null);
+      setChatNextBefore(null);
+      positioned.current = false;
+      nearBottom.current = true;
+      setVisibleCount(RENDER_PAGE);
+      setShowJump(false);
+      setError(null);
+    }
+    const q = new URLSearchParams({ mode: m });
+    if (m === "chat" && sess) q.set("sessionId", sess);
+    const canIncremental =
+      Boolean(opts?.quiet) &&
+      modeRef.current === m &&
+      (sess ?? null) === sessionRef.current &&
+      (itemsRef.current?.length ?? 0) > 0;
+    let since: number | null = null;
+    if (canIncremental) {
+      since = Math.max(...(itemsRef.current ?? []).map(itemTime));
+      q.set("since", String(since));
+    }
+    fetch("/api/chat?" + q.toString())
+      .then((r) => r.json())
+      .then((d: HistoryResponse) => {
+        if (d.masterName) setMasterName(d.masterName);
+        if (d.masterAvatar !== undefined) setMasterAvatar(d.masterAvatar ?? null);
+        if (d.background !== undefined) setBackground(d.background ?? null);
+        if (d.imageEnabled !== undefined) setImageEnabled(Boolean(d.imageEnabled));
+        const msgs: TimelineItem[] = (d.messages ?? []).map((message) => ({ type: "message", message }));
+        const sets: TimelineItem[] = (d.settlements ?? []).map((settlement) => ({ type: "settlement", settlement }));
+        const add = mergeItems(msgs, sets);
+        setItems((prev) => (opts?.quiet ? mergeItems(prev ?? [], add) : add));
+        if (!opts?.quiet) setChatNextBefore(d.nextBefore ?? null);
+        if (d.greeting !== undefined) setGreeting(d.greeting ?? null);
+        if (d.activeMasterId !== undefined) setActiveChatMasterId(d.activeMasterId ?? null);
+        if (!since) setUserSpoke((d.messages ?? []).some((m2) => m2.role === "user"));
+        if (d.sessionId !== undefined) setSessionId(d.sessionId ?? null);
+        if (d.sessions) setSessions(d.sessions);
+        const gen = (d.messages ?? []).find((m2) => m2.generating);
+        if (gen) setSceneBusy(gen.id);
+        setServerPending(Boolean(d.pending));
+      })
+      .catch(() => {
+        if (opts?.quiet) return;
+        setItems([]);
+        setError("没能翻开协会的登记簿，刷新一下再试。");
+      });
+  }, []);
+
+  // First load.
+  const didInit = useRef(false);
+  useEffect(() => {
+    if (didInit.current) return;
+    didInit.current = true;
+    loadTimeline(mode, null);
+  }, [loadTimeline, mode]);
+
+  // Load quests for the rail.
+  useEffect(() => {
+    fetch("/api/quests")
+      .then((r) => r.json())
+      .then((d: { quests?: QuestBrief[] }) => setQuests(d.quests ?? []))
+      .catch(() => { /* rail is optional */ });
+  }, []);
+
+  // Refresh while a server-side reply is pending (e.g. navigated away and back).
+  useEffect(() => {
+    if (!serverPending || sendingHere) return;
+    const timer = window.setInterval(() => {
+      loadTimeline(modeRef.current, modeRef.current === "chat" ? sessionRef.current : null, { quiet: true });
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [serverPending, sendingHere, loadTimeline]);
+
+  // Refresh on window focus / visibility return.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        loadTimeline(modeRef.current, modeRef.current === "chat" ? sessionRef.current : null, { quiet: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [loadTimeline]);
+
+  // MARK: mode & sessions
+
+  const switchMode = useCallback((next: Mode) => {
+    if (next === modeRef.current) return;
+    try { window.localStorage.setItem(MODE_KEY, next); } catch { /* ignore */ }
+    setMode(next);
+    setItems(null);
+    setStreamingReply("");
+    setNotices([]);
+    setError(null);
+    setSessions([]);
+    setSessionId(null);
+    setGreeting(null);
+    setUserSpoke(false);
+    setServerPending(false);
+    loadTimeline(next, null);
+  }, [loadTimeline]);
+
+  const selectSession = useCallback((id: string) => {
+    if (id === sessionRef.current) return;
+    nearBottom.current = true;
+    positioned.current = false;
+    loadTimeline("chat", id);
+  }, [loadTimeline]);
+
+  const createSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "create", title: "新的对话" }),
+      });
+      const d = (await res.json()) as { ok?: boolean; sessionId?: string; error?: string };
+      if (!res.ok || d.error) { toast(d.error ?? "新建对话失败。", "error"); return; }
+      if (d.sessionId) selectSession(d.sessionId);
+    } catch { toast("网络不通，新建对话失败。", "error"); }
+  }, [selectSession, toast]);
+
+  const renameSession = useCallback(async (s: ChatSessionSummary) => {
+    const title = await prompt({ title: "给这段对话起个名字", label: "对话标题", initial: s.title, placeholder: "这段对话的名字", maxLength: 60, confirmText: "改名" });
+    if (!title || title === s.title) return;
+    try {
+      const res = await fetch("/api/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "rename", sessionId: s.id, title }),
+      });
+      const d = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || d.error) { toast(d.error ?? "改名失败。", "error"); return; }
+      setSessions((prev) => prev.map((x) => (x.id === s.id ? { ...x, title } : x)));
+      toast("这段对话已经换了名字。", "success");
+    } catch { toast("网络不通，改名失败。", "error"); }
+  }, [prompt, toast]);
+
+  const deleteSession = useCallback(async (s: ChatSessionSummary) => {
+    const ok = await confirm({ title: "删掉这段对话？", message: "「" + s.title + "」里的消息会一起离开协会，无法找回。", confirmText: "删除", tone: "danger" });
+    if (!ok) return;
+    try {
+      const res = await fetch("/api/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "delete", sessionId: s.id }),
+      });
+      const d = (await res.json()) as { ok?: boolean; nextSessionId?: string | null; error?: string };
+      if (!res.ok || d.error) { toast(d.error ?? "删除失败。", "error"); return; }
+      toast("这段对话已经收进碎纸机。", "info");
+      loadTimeline("chat", d.nextSessionId ?? null);
+    } catch { toast("网络不通，删除失败。", "error"); }
+  }, [confirm, loadTimeline, toast]);
+
+  const cycleGreeting = useCallback(async () => {
+    if (!sessionId) return;
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "chat", action: "cycleGreeting", sessionId }),
+      });
+      const d = (await res.json()) as { error?: string };
+      if (!res.ok || d.error) { setError(d.error ?? "换不了开场白。"); return; }
+      loadTimeline("chat", sessionId);
+    } catch { setError("网络不通，换不了开场白。"); }
+  }, [loadTimeline, sessionId]);
+
+  // MARK: background
+
+  const setBackgroundFile = useCallback(async (file: File | null) => {
+    if (!sessionId || bgBusy) return;
+    setBgBusy(true);
+    try {
+      let scene: string | null = null;
+      if (file) {
+        const form = new FormData();
+        form.append("file", file);
+        const up = await fetch("/api/assets/upload?kind=background", { method: "POST", body: form });
+        const ud = (await up.json()) as { file?: string; error?: string };
+        if (!up.ok || ud.error) { toast(ud.error ?? "背景上传失败。", "error"); return; }
+        scene = ud.file ?? null;
+      }
+      const res = await fetch("/api/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "setBackground", sessionId, scene }),
+      });
+      const d = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || d.error) { toast(d.error ?? "背景设置失败。", "error"); return; }
+      toast(file ? "这一间的背景已经换好。" : "已清除这段对话的背景。", "success");
+      loadTimeline("chat", sessionId, { quiet: true });
+    } catch { toast("网络不通，背景没换成。", "error"); }
+    finally { setBgBusy(false); }
+  }, [bgBusy, loadTimeline, sessionId, toast]);
+
+  // MARK: scroll behaviour
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || items === null || positioned.current) return;
+    el.scrollTop = el.scrollHeight;
+    positioned.current = true;
+    const raf = requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    return () => cancelAnimationFrame(raf);
+  }, [items]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !positioned.current || !nearBottom.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [items, sending, streamingReply]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const before = expandAnchor.current;
+    if (!el || before == null) return;
+    expandAnchor.current = null;
+    el.scrollTop += el.scrollHeight - before;
+  }, [visibleCount]);
+
+  function onScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    nearBottom.current = gap < 80;
+    const wantJump = gap > 240;
+    if (wantJump !== showJumpRef.current) {
+      showJumpRef.current = wantJump;
+      setShowJump(wantJump);
+    }
+  }
+
+  function jumpToLatest() {
+    const el = scrollRef.current;
+    if (!el) return;
+    nearBottom.current = true;
+    setShowJump(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }
+
+  function expandEarlier() {
+    const el = scrollRef.current;
+    expandAnchor.current = el?.scrollHeight ?? null;
+    setVisibleCount((c) => c + RENDER_PAGE);
+    nearBottom.current = false;
+  }
+
+  const loadEarlierChat = useCallback(async () => {
+    if (!sessionId || chatNextBefore == null || chatLoadingEarlier) return;
+    const el = scrollRef.current;
+    const beforeHeight = el?.scrollHeight ?? 0;
+    const beforeTop = el?.scrollTop ?? 0;
+    setChatLoadingEarlier(true);
+    try {
+      const q = new URLSearchParams({ mode: "chat", sessionId, before: String(chatNextBefore) });
+      const r = await fetch("/api/chat?" + q.toString());
+      const d = (await r.json()) as HistoryResponse;
+      const older: TimelineItem[] = (d.messages ?? []).map((msg) => ({ type: "message", message: msg }));
+      setItems((prev) => mergeItems(older, prev ?? []));
+      setChatNextBefore(d.nextBefore ?? null);
+      setVisibleCount((c) => c + older.length);
+      requestAnimationFrame(() => {
+        if (el) el.scrollTop = beforeTop + (el.scrollHeight - beforeHeight);
+      });
+    } catch { setError("网络不通，没能翻到更早的记录。"); }
+    finally { setChatLoadingEarlier(false); }
+  }, [chatLoadingEarlier, chatNextBefore, sessionId]);
+
+  // MARK: scene image generation
+
+  async function generateScene(messageId: string) {
+    if (sceneBusyRef.current) return;
+    try {
+      const res = await fetch("/api/chat/image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !d.ok) { toast(d.error ?? "配图失败。", "error"); return; }
+      setSceneBusy(messageId);
+    } catch { toast("网络不通，没能启动配图。", "error"); }
+  }
+  const generateSceneRef = useRef(generateScene);
+  generateSceneRef.current = generateScene;
+
+  useEffect(() => {
+    if (!sceneBusy) return;
+    const messageId = sceneBusy;
+    let stopped = false;
+    const tick = async () => {
+      try {
+        const res = await fetch("/api/chat/image?messageId=" + encodeURIComponent(messageId));
+        const d = (await res.json().catch(() => ({}))) as { status?: string; url?: string; error?: string };
+        if (stopped) return;
+        if (d.url) {
+          setItems((prev) => (prev ?? []).map((it) =>
+            it.type === "message" && it.message.id === messageId
+              ? { ...it, message: { ...it.message, image: d.url, generating: false } }
+              : it,
+          ));
+          setSceneBusy(null);
+          toast("此景已落成一幅画。", "success");
+          return;
+        }
+        if (d.status === "error") {
+          toast(d.error ?? "配图失败。", "error");
+          setSceneBusy(null);
+          return;
+        }
+        if (d.status === "idle") setSceneBusy(null);
+      } catch { /* keep polling */ }
+    };
+    const timer = window.setInterval(() => void tick(), 3000);
+    void tick();
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [sceneBusy, toast]);
+
+  // MARK: message deletion
+
+  const handleDeleteMessage = useCallback(async (id: string) => {
+    if (id.startsWith("local_")) {
+      setItems((prev) => (prev ?? []).filter((it) => itemKey(it) !== id));
+      return;
+    }
+    const ok = await confirm({ title: "删除这条消息？", message: "这条消息与它的配图会一起离开登记簿。", confirmText: "删除", tone: "danger" });
+    if (!ok) return;
+    try {
+      const res = await fetch("/api/chat/messages?id=" + encodeURIComponent(id), { method: "DELETE" });
+      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (!res.ok || !d.ok) { toast(d.error ?? "删除失败。", "error"); return; }
+      setItems((prev) => (prev ?? []).filter((it) => itemKey(it) !== id));
+    } catch { toast("网络不通，删除失败。", "error"); }
+  }, [confirm, toast]);
+
+  const handleGenerateScene = useCallback((id: string) => { void generateSceneRef.current(id); }, []);
+
+  // MARK: sending
+
+  const send = useCallback(async (text: string): Promise<boolean> => {
+    const value = text.trim();
+    if (!value || sending || serverPending) return false;
+    const m = mode;
+    const sess = sessionId;
+    const localId = "local_u_" + Date.now();
+    const optimistic: TimelineItem = {
+      type: "message",
+      message: { id: localId, role: "user", content: value, sender: "", createdAt: Date.now() },
+    };
+    setItems((prev) => mergeItems(prev ?? [], [optimistic]));
+    setError(null);
+    setSending(true);
+    setStreamingReply("");
+    setSendingCtx({ mode: m, sessionId: sess });
+    nearBottom.current = true;
+    setShowJump(false);
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: value, mode: m, sessionId: sess }),
+      });
+      if (!res.ok || !res.body) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(d.error ?? "会长那边出了点状况，请稍后再试。");
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let doneEvent: ChatResponse | null = null;
+      let failed: string | null = null;
+      for (;;) {
+        const { value: chunk, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(chunk, { stream: true });
+        let sep = buffer.indexOf("\n\n");
+        while (sep >= 0) {
+          const frame = buffer.slice(0, sep);
+          buffer = buffer.slice(sep + 2);
+          sep = buffer.indexOf("\n\n");
+          const line = frame.startsWith("data:") ? frame.slice(5).trim() : frame.trim();
+          if (!line) continue;
+          let evt: { type?: string; text?: string } & Partial<ChatResponse>;
+          try { evt = JSON.parse(line) as { type?: string; text?: string } & Partial<ChatResponse>; } catch { continue; }
+          if (evt.type === "delta" && typeof evt.text === "string") setStreamingReply((s) => s + evt.text);
+          else if (evt.type === "reset") setStreamingReply("");
+          else if (evt.type === "done") doneEvent = evt as ChatResponse;
+          else if (evt.type === "error") failed = evt.error ?? "会长那边出了点状况，请稍后再试。";
+        }
+      }
+      if (failed) throw new Error(failed);
+      if (!doneEvent) throw new Error("连接中断了，请再试一次。");
+      const data = doneEvent;
+      const now = Date.now();
+      const additions: TimelineItem[] = [];
+      for (const s of data.settlements ?? []) additions.push({ type: "settlement", settlement: s, fresh: true });
+      if (data.reply) {
+        additions.push({
+          type: "message",
+          message: {
+            id: data.masterMessageId ?? "local_m_" + now,
+            role: "master",
+            content: data.reply,
+            sender: masterNameRef.current,
+            createdAt: now,
+          },
+        });
+      }
+      if (modeRef.current === m && sessionRef.current === sess) {
+        setItems((prev) => {
+          const base = (prev ?? []).map((it) =>
+            data.userMessageId && it.type === "message" && it.message.id === localId
+              ? { ...it, message: { ...it.message, id: data.userMessageId } }
+              : it,
+          );
+          return mergeItems(base, additions);
+        });
+        setUserSpoke(true);
+        const reminders = data.reminderNotices ?? data.settlementNotices ?? [];
+        if (reminders.length) addNotices(reminders);
+        if (data.ceremony) ctx.showCeremony(data.ceremony);
+      }
+      return true;
+    } catch (e) {
+      setItems((prev) => (prev ?? []).filter((it) => itemKey(it) !== localId));
+      setError(e instanceof Error && e.message ? e.message : "网络不通，消息没能送到协会。");
+      return false;
+    } finally {
+      setSending(false);
+      setSendingCtx(null);
+      setStreamingReply("");
+    }
+  }, [sending, serverPending, mode, sessionId, addNotices, ctx]);
+
+  // MARK: derived render data
+
+  const allItems = items ?? [];
+  const hiddenCount = Math.max(0, allItems.length - visibleCount);
+  const shownItems = hiddenCount > 0 ? allItems.slice(hiddenCount) : allItems;
+  const activeQuests = quests.filter((q) => q.status === "active" || q.status === "proposed" || q.status === "overdue").slice(0, 3);
+  const showTyping = sendingHere || (serverPending && !sendingHere);
+
+  let lastDay = "";
+  const listNodes: React.ReactNode[] = [];
+  shownItems.forEach((it, index) => {
+    const ts = itemTime(it);
+    const dk = dayKey(ts);
+    if (dk !== lastDay) {
+      lastDay = dk;
+      listNodes.push(<DayDivider key={"day-" + dk} ts={ts} />);
+    }
+    if (it.type === "message") {
+      listNodes.push(
+        <MessageRow
+          key={itemKey(it)}
+          message={it.message}
+          avatarURL={normalURL}
+          masterName={masterName}
+          sceneBusy={sceneBusy === it.message.id}
+          canImage={imageEnabled}
+          onDelete={handleDeleteMessage}
+          onGenerateScene={handleGenerateScene}
+          onOpenImage={openLightbox}
+        />,
+      );
+    } else {
+      listNodes.push(<SettlementRowWrap key={itemKey(it)} settlement={it.settlement} fresh={it.fresh} />);
+    }
+    if (index === shownItems.length - 1 && (showTyping || streamingReply)) {
+      // handled below after list
+    }
+  });
+
+  const chatPanelStyle = bgURL
+    ? { backgroundImage: "linear-gradient(180deg, rgba(6,10,20,0.74), rgba(5,8,16,0.86)), url(" + bgURL + ")" }
+    : undefined;
+
+  return (
+    <section className="ngd-page ngd-home">
+      <header className="ngd-homehead">
+        <div className="ngd-homehead-text">
+          <Kicker text="THE SALON · 主厅" />
+          <h1 className="ngd-title">
+            夜深了，旅行者
+            <span className="ngd-home-modebadge">
+              {mode === "chat" ? <><MessageCircle size={12} /> 酒馆</> : <><ScrollText size={12} /> 任务</>}
+            </span>
+          </h1>
+          <p className="ngd-sub">{masterName}在灯下等你。把想做的事说出口，或者只是坐一会儿。</p>
+        </div>
+        <div className="ngd-homehead-right">
+          <div className="ngd-home-date">
+            {today.getMonth() + 1}月{today.getDate()}日 · {["周日", "周一", "周二", "周三", "周四", "周五", "周六"][today.getDay()]} · 协会灯亮着
+          </div>
+          <div className="ngd-home-controls">
+            <div className="ngd-modeswitch">
+              <button type="button" className={cx("ngd-modeswitch-item", mode === "quest" && "is-on")} onClick={() => switchMode("quest")}>
+                <ScrollText size={13} strokeWidth={1.8} /> 任务
+              </button>
+              <button type="button" className={cx("ngd-modeswitch-item", mode === "chat" && "is-on")} onClick={() => switchMode("chat")}>
+                <MessageCircle size={13} strokeWidth={1.8} /> 酒馆
+              </button>
+            </div>
+            <IconBtn icon={<Clock size={15} strokeWidth={1.8} />} label="聊天记录" size={34} onClick={() => navigate("records")} className="ngd-home-clock" />
+          </div>
+        </div>
+      </header>
+
+      <div className="ngd-homecols">
+        <div className="ngd-chatpanel" style={chatPanelStyle}>
+          {bgURL ? <div className="ngd-chat-bg" style={{ backgroundImage: "url(" + bgURL + ")" }} /> : null}
+          <div className="ngd-chatmast">
+            <Avatar name={masterName} url={normalURL} size={38} />
+            <div className="ngd-chatmast-text">
+              <div className="ngd-chatmast-name">
+                {masterName}
+                <i className={cx("ngd-statusdot", serverPending ? "is-busy" : "")} />
+                <span>{serverPending ? "正在想" : "在灯下"}</span>
+              </div>
+              <div className="ngd-chatmast-sub">{mode === "chat" ? "酒馆 · 在这里不必成为谁" : "任务 · 把想做的事锻造成委托"}</div>
+            </div>
+            <div className="ngd-chatmast-right">
+              {busy ? (
+                <span className="ngd-typing-status"><i /><i /><i /> 正在回复</span>
+              ) : null}
+            </div>
+          </div>
+
+          {mode === "chat" ? (
+            <div className="ngd-chatsub">
+              <span className="ngd-chatsub-title">
+                <span>{sessions.find((s) => s.id === sessionId)?.title ?? "新的对话"}</span>
+                <em>{sessions.length} 段</em>
+              </span>
+              <span className="ngd-chatsub-actions">
+                {greeting && greeting.greetings.length > 1 && !userSpoke ? (
+                  <button type="button" className="ngd-textbtn gold" onClick={() => void cycleGreeting()}>换一条开场白</button>
+                ) : null}
+                {bgURL ? (
+                  <button type="button" className="ngd-textbtn" onClick={() => void setBackgroundFile(null)} disabled={bgBusy}>清除背景</button>
+                ) : null}
+              </span>
+            </div>
+          ) : null}
+
+          <div className="ngd-msgzone">
+            <div className="ngd-messagearea ngd-scroll" ref={scrollRef} onScroll={onScroll}>
+              {items === null ? (
+                <div className="ngd-chat-loading"><Spinner label="正在翻开登记簿……" /></div>
+              ) : allItems.length === 0 && !showTyping && !streamingReply ? (
+                <div className="ngd-chat-empty">
+                  <div className="ngd-chat-empty-star"><Sparkles size={28} strokeWidth={1.2} /></div>
+                  <h2>协会的门虚掩着，灯火还亮着。</h2>
+                  <p>把想做的事说出口，会长会替你把它锻造成第一份委托。</p>
+                  <div className="ngd-chat-suggestions">
+                    {["我想开始做一件一直拖着的事", "帮我拆解一下今天最想完成的目标", "汇报一下今天的进展"].map((s) => (
+                      <button key={s} type="button" className="ngd-suggestion" disabled={busy} onClick={() => void send(s)}>
+                        <span>{s}</span>
+                        <ArrowRight size={12} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {mode === "chat" && chatNextBefore != null ? (
+                    <div className="ngd-loadrow">
+                      <button type="button" className="ngd-textbtn" onClick={() => void loadEarlierChat()} disabled={chatLoadingEarlier}>
+                        {chatLoadingEarlier ? "正在翻旧账……" : "加载更早的对话"}
+                      </button>
+                    </div>
+                  ) : null}
+                  {hiddenCount > 0 ? (
+                    <div className="ngd-loadrow">
+                      <button type="button" className="ngd-textbtn" onClick={expandEarlier}>展开更早的 {hiddenCount} 条</button>
+                    </div>
+                  ) : null}
+                  {listNodes}
+                  {showTyping || streamingReply ? (
+                    <div className="ngd-msgrow is-master ngd-streamrow">
+                      <Avatar name={masterName} url={normalURL} size={28} className="ngd-msgavatar" />
+                      <div className="ngd-msgmain">
+                        <div className="ngd-msgmeta"><span className="ngd-msgsender">{masterName}</span><span className="ngd-msgtime">此刻</span></div>
+                        <div className="ngd-bubble is-streaming">
+                          {streamingReply ? <span className="ngd-streamtext">{streamingReply}</span> : (
+                            <span className="ngd-typingdots"><i /><i /><i /></span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+            {showJump ? (
+              <button type="button" className="ngd-jump" onClick={jumpToLatest}>
+                回到最新 <ArrowDown size={13} />
+              </button>
+            ) : null}
+          </div>
+
+          <div className="ngd-chat-footzone">
+            {notices.length > 0 ? (
+              <div className="ngd-chat-notices">
+                {notices.map((n) => (
+                  <div key={n.id} className="ngd-chat-notice">
+                    <span>{n.text}</span>
+                    <button type="button" aria-label="关闭提示" onClick={() => setNotices((prev) => prev.filter((x) => x.id !== n.id))}><X size={11} /></button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {error ? <InlineError onRetry={() => loadTimeline(modeRef.current, modeRef.current === "chat" ? sessionRef.current : null)}>{error}</InlineError> : null}
+            <Composer mode={mode} busy={busy} onSend={send} />
+            <div className="ngd-composer-hint">
+              <span>所有数值都由协会账本结算</span>
+              <span>Enter 发送 · Shift+Enter 换行 · 会长由 AI 扮演</span>
+            </div>
+          </div>
+
+          <input
+            ref={bgInputRef}
+            type="file"
+            accept="image/*"
+            style={{ display: "none" }}
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null;
+              e.target.value = "";
+              if (f) void setBackgroundFile(f);
+            }}
+          />
+        </div>
+
+        <aside className="ngd-homerail ngd-scroll">
+          <div className="ngd-presence">
+            <div
+              className={cx("ngd-hero", portraitURL ? "is-clickable" : "")}
+              onClick={() => { if (portraitURL) openLightbox(portraitURL); }}
+              role={portraitURL ? "button" : undefined}
+              title={portraitURL ? "点击查看完整肖像" : undefined}
+            >
+              <MasterPortrait masterId={displayMaster?.id ?? "master"} name={masterName} imageURL={portraitURL} alt={useAlt} height={252} />
+              <div className="ngd-hero-top">
+                {useAlt ? <span className="ngd-hero-chip is-rose">R18 · 暗面</span> : null}
+                <span className="ngd-hero-chip">会长</span>
+              </div>
+              <div className="ngd-hero-info">
+                <div className="ngd-hero-name">{masterName}</div>
+                <div className="ngd-hero-subline">
+                  <span className="ngd-hero-affinity">{affinity}</span>
+                  {heroTags.map((t) => <span key={t} className="ngd-hero-tag">{t}</span>)}
+                </div>
+              </div>
+            </div>
+            {heroIntro ? <p className="ngd-presence-intro">{heroIntro}</p> : null}
+            <div className="ngd-presence-actions">
+              <Btn tone="quiet" size="xs" full icon={<ArrowRight size={11} />} onClick={() => navigate("masters")}>更换会长</Btn>
+              <Btn tone="ghost" size="xs" full onClick={() => { if (greetingMasterId) setGreetingEditorOpen(true); else toast("还没有可以编辑的会长卡。", "error"); }}>开场白</Btn>
+            </div>
+          </div>
+
+          <button type="button" className="ngd-stats" onClick={() => navigate("character")}>
+            <div className="ngd-stats-head"><Kicker text="冒险者档案" tint="var(--n-aqua)" /><ArrowRight size={11} /></div>
+            {ctx.character ? (
+              <>
+                <div className="ngd-stats-main">
+                  <span className="ngd-rank">{ctx.character.rank}</span>
+                  <div className="ngd-stats-lv">
+                    <div className="ngd-stats-lvline">
+                      <strong>Lv.{ctx.character.totalLevel}</strong>
+                      <span>{ctx.character.rank} 级冒险者</span>
+                    </div>
+                    <ProgressBar value={1 - ctx.character.xpToNextLevel / Math.max(ctx.character.nextLevelXpRequired, 1)} tint="var(--n-aqua)" height={3} />
+                    <span className="ngd-stats-xp">距下一级 {ctx.character.xpToNextLevel} XP</span>
+                  </div>
+                  <div className="ngd-stats-gold"><strong>{ctx.character.gold}</strong><span>金币</span></div>
+                </div>
+                <div className="ngd-stats-rule" />
+                <div className="ngd-stats-week">
+                  <div><span>{ctx.character.weeklyBoss.name.replace("本周讨伐：", "本周 · ")}</span><em>{ctx.character.weeklyBoss.progress}/{ctx.character.weeklyBoss.target}</em></div>
+                  <ProgressBar value={ctx.character.weeklyBoss.progress / Math.max(ctx.character.weeklyBoss.target, 1)} tint="var(--n-gold)" height={3} />
+                </div>
+              </>
+            ) : (
+              <div className="ngd-stats-loading"><Spinner label="读取档案中……" /></div>
+            )}
+          </button>
+
+          {mode === "chat" ? (
+            <div className="ngd-railcard">
+              <div className="ngd-railcard-head">
+                <Kicker text="对话卷宗" tint="var(--n-aqua)" />
+                <button type="button" className="ngd-textbtn gold" onClick={() => void createSession()}><Plus size={11} /> 新对话</button>
+              </div>
+              {sessions.length === 0 ? (
+                <p className="ngd-railcard-empty">这段对话还没有被命名。说第一句话，卷宗就会开始生长。</p>
+              ) : (
+                <div className="ngd-sessionlist">
+                  {sessions.slice(0, 5).map((s) => (
+                    <div key={s.id} className={cx("ngd-sessionrow", s.id === sessionId && "is-on")}>
+                      <button type="button" className="ngd-session-main" onClick={() => selectSession(s.id)} title={s.title}>
+                        <span className="ngd-session-title">{s.title}</span>
+                        <span className="ngd-session-meta">{s.messageCount} 条 · {fmtDate(s.updatedAt)}</span>
+                      </button>
+                      <span className="ngd-session-actions">
+                        <button type="button" title="改名" aria-label="改名" onClick={() => void renameSession(s)}><Pencil size={11} /></button>
+                        <button type="button" title="删除" aria-label="删除对话" onClick={() => void deleteSession(s)}><Trash2 size={11} /></button>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="ngd-session-bg">
+                <button type="button" className="ngd-textbtn" disabled={bgBusy} onClick={() => bgInputRef.current?.click()}>
+                  {bgBusy ? "上传中……" : bgURL ? "更换此间背景" : "为这段对话选一张背景"}
+                </button>
+                {bgURL ? (
+                  <button type="button" className="ngd-textbtn is-dim" disabled={bgBusy} onClick={() => void setBackgroundFile(null)}>清除</button>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div className="ngd-railcard">
+              <div className="ngd-railcard-head">
+                <Kicker text="最近委托" tint="var(--n-gold)" />
+                <button type="button" className="ngd-textbtn aqua" onClick={() => navigate("quests")}>告示板 →</button>
+              </div>
+              {activeQuests.length === 0 ? (
+                <p className="ngd-railcard-empty">还没有挂起的委托。
+去主厅和会长聊聊，让第一件事成形。</p>
+              ) : (
+                <div className="ngd-questlist">
+                  {activeQuests.map((q) => (
+                    <button key={q.id} type="button" className="ngd-questrow" onClick={() => navigate("quests")}>
+                      <span className="ngd-questdot" />
+                      <span className="ngd-questrow-main">
+                        <span className="ngd-questrow-title">{q.title}</span>
+                        <span className="ngd-questrow-meta">{QUEST_TYPE[q.type] ?? q.type} · {ATTR_LABEL[q.primaryAttr] ?? q.primaryAttr} ×{q.primaryWeight}</span>
+                      </span>
+                      <span className="ngd-queststars">{"★".repeat(Math.max(1, Math.round(q.difficulty)))}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="ngd-rail-foot">— NG+ GUILD · 仅属于你的协会 —</div>
+        </aside>
+      </div>
+
+      {greetingEditorOpen && greetingMasterId ? (
+        <GreetingEditorModal
+          masterId={greetingMasterId}
+          masterName={greetingMasterName}
+          onClose={() => setGreetingEditorOpen(false)}
+          onSaved={() => {
+            toast("开场白已经写好。", "success");
+            if (modeRef.current === "chat") loadTimeline("chat", sessionRef.current, { quiet: true });
+            void refreshShell();
+          }}
+        />
+      ) : null}
+    </section>
+  );
+}

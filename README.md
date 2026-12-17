@@ -4,9 +4,56 @@
 
 一间只有一个人的小协会。你和 AI「会长」对话，把想做却一直没做成的事锻造成委托；完成后结算经验与金币，升级、晋段、维持连击。也可以切到酒馆模式，单纯和角色待一会儿。
 
-单用户、移动优先、本机运行。技术栈：Next.js 14 · React 18 · SQLite（drizzle + better-sqlite3）· 任意 OpenAI 兼容模型。
+单用户、本机运行。技术栈：Next.js 14 · React 18 · SQLite（drizzle + better-sqlite3）· 任意 OpenAI 兼容模型。桌面端是 **Electron + 独立桌面渲染层**；手机/浏览器可继续使用原来的 Web 页面。
 
-## 界面预览
+## macOS 桌面版（Electron）
+
+2026-12 起，macOS 桌面端整体更换引擎：**Electron 45 + 全新 React/CSS 桌面渲染层**（`/desktop`），同包携带 Node runtime 与 Next.js standalone 后端。业务、提示词、SQLite 存档与全部 API 和旧版共用，但界面、布局、交互是新的「夜航会馆」——不是把旧的移动 Web 页面套壳。
+
+<a href="./docs/DESKTOP-APP.md"><img src="./docs/screenshots/desktop/01-home-quest.jpg" width="820" alt="macOS 桌面版主厅 · 任务模式" /></a>
+
+- 构建 / 安装：`scripts/build-electron.sh --install`（产物 `dist/二周目协会.app`，安装到 `/Applications/二周目协会.app`；脚本会生成干净种子库，不碰真实数据）
+- 架构、设计系统、功能版图、数据、API Key 与 QA：**[docs/DESKTOP-APP.md](./docs/DESKTOP-APP.md)**
+- 首次启动走「推门 → 择主」；模型 Key 可在「设置 → 模型与渠道」里直接填，写入本机 `env.local`（0600）并自动重启后端
+- 会长形象：**夜航肖像**——主厅与会长卡用大幅立绘 + 金线星象牌兜底；「肖像」可上传常服 / 暗面（`avatar_alt`，仅 R18 开启时显示）
+- 界面字号：默认 118%，「设置 → 协会 → 界面字号」100%–140%；`⌘ =` / `⌘ −` / `⌘ 0`
+- 桌面手感：原生 CSS 滚动 + GPU 合成 + 消息行 memo + 输入框状态隔离；安装版实测（空闲 / 滚动 / 连续输入）rAF 间隔中位数 6.1ms、p95 ≤ 6.7ms，无 long task
+- 原生菜单：⌘1…9 前往、⌘, 设置、⌘K 命令面板、撤销/剪切/复制/粘贴、系统文件对话框
+- 旧 SwiftUI 桌面实现及相关源码 / 文档 / 截图已清理；当前桌面端只维护 Electron 实现
+
+> 桌面版截图使用 QA 演示档；首次打开是空档。原有 `~/Library/Application Support/NgPlusGuild/` 的存档与 `env.local` 会被直接继承。
+
+## 桌面版界面预览
+
+<table>
+  <tr>
+    <td align="center"><img src="./docs/screenshots/desktop/01-home-quest.jpg" width="300" /><br /><sub>主厅 · 任务</sub></td>
+    <td align="center"><img src="./docs/screenshots/desktop/02-home-chat.jpg" width="300" /><br /><sub>主厅 · 酒馆</sub></td>
+    <td align="center"><img src="./docs/screenshots/desktop/10-masters.jpg" width="300" /><br /><sub>会长们</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./docs/screenshots/desktop/03-quests.jpg" width="300" /><br /><sub>委托告示板</sub></td>
+    <td align="center"><img src="./docs/screenshots/desktop/04-character.jpg" width="300" /><br /><sub>冒险者档案</sub></td>
+    <td align="center"><img src="./docs/screenshots/desktop/05-shop.jpg" width="300" /><br /><sub>协会商店</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./docs/screenshots/desktop/06-skills.jpg" width="300" /><br /><sub>技能星图</sub></td>
+    <td align="center"><img src="./docs/screenshots/desktop/07-worldbook.jpg" width="300" /><br /><sub>世界书</sub></td>
+    <td align="center"><img src="./docs/screenshots/desktop/08-memory.jpg" width="300" /><br /><sub>记忆书</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="./docs/screenshots/desktop/09-records.jpg" width="300" /><br /><sub>聊天记录</sub></td>
+    <td align="center"><img src="./docs/screenshots/desktop/11-settings-general.jpg" width="300" /><br /><sub>设置 · 协会与字号</sub></td>
+    <td align="center"><img src="./docs/screenshots/desktop/12-settings-model.jpg" width="300" /><br /><sub>设置 · 模型与渠道</sub></td>
+  </tr>
+</table>
+
+> 全部 16 张桌面截图（含推门、择主、四个设置页签）在 [`docs/screenshots/desktop/`](./docs/screenshots/desktop/)。推门/择主截图见 [00-gate.jpg](./docs/screenshots/desktop/00-gate.jpg)、[00-onboarding.jpg](./docs/screenshots/desktop/00-onboarding.jpg)。
+
+## Web 版界面预览
+
+<details>
+<summary>旧版移动优先 Web / PWA 页面（仍保留在 `/`）</summary>
 
 <table>
   <tr>
@@ -26,6 +73,8 @@
   </tr>
 </table>
 
+</details>
+
 > 截图来自全新的初始档，不含任何个人数据。
 
 ## 许可与内容
@@ -37,7 +86,8 @@
 
 ## 分支
 
-- `main`：Web 端（Next.js），当前主要开发分支。
+- `main`：Web / PWA 基线（Next.js 移动优先页面）。
+- `feat/electron-desktop`：Electron 桌面版（全新 `/desktop` 渲染层；本分支），基于 `main`。
 - `android`：Android 端归档（Expo / React Native，最后版本 0.1.2），仅作备份，不再维护。
 - `web`：旧的 Web 归档分支，内容与 `main` 相同。
 
@@ -47,8 +97,9 @@
 - pnpm（`npm i -g pnpm`）或 npm
 - 一个 OpenAI 兼容的 API（DeepSeek / OpenCode Go / 你自己的服务）
 - 生图可选：本机 mflux（Apple Silicon），或自定义 OpenAI 兼容生图接口
+- macOS 桌面版构建：macOS 14+ / arm64（Electron 45 作为 devDependency 安装）
 
-## 安装与启动
+## 安装与启动（Web / PWA）
 
 ```bash
 git clone https://github.com/wlhpange/ngplus-tavern.git
@@ -98,7 +149,7 @@ pnpm dev
 - 记忆书：会长在对话里自动记下的事，分「永久记忆」和每段酒馆对话的私有记忆，可改可删。
 - 冒险者卡：关于你自己的设定，任务和聊天都会带上。
 
-**R18 开关**默认隐藏：在设置页连点标题区 5 下出现，旁边可以「收起」。
+**R18 开关**：桌面版在 设置 → 协会 → R18 内容；Web 版默认隐藏，在设置页连点标题区 5 下出现，旁边可以「收起」。
 
 ## 生图（可选）
 
@@ -110,7 +161,8 @@ pnpm dev
 
 ## 数据与备份
 
-所有数据在 `data/`：`ngplus.db` 是数据库，`avatars/`、`scenes/`、`backgrounds/` 是图片。备份就整个拷走；删掉 `data/` 等于清档。
+- **桌面版**：`~/Library/Application Support/NgPlusGuild/data/`（`ngplus.db` 与 `avatars/`、`scenes/`、`backgrounds/`），同级还有 `env.local`。备份整个目录；设置 →「数据与备份」可直接打开。
+- **Web 版**：`data/` 目录，结构相同。
 
 新上传的头像 / 背景 / 配图会自动压到合适尺寸并转 WebP；老图可以跑一次
 `pnpm assets:optimize`（先备份 `data/`，`--dry-run` 可预览）瘦身。
@@ -120,12 +172,12 @@ pnpm dev
 - **会长不说话**：模型没配好或 Key 没填，去「设置 → 模型与渠道」测试连接。
 - **测试连接超时 / 显存不足**：本地模型可能还在加载，或和生图抢显存；稍等、调小上下文/分辨率再试。
 - **生图没反应**：mflux 首次加载慢，等一两分钟；别重复点，可以点「停止」。
-- **R18 开关找不到**：设置页连点标题区 5 下。
-- **换机/换环境**：`pnpm install && pnpm db:migrate`，把 `data/` 一起带过去即可。
+- **R18 开关找不到**：桌面版在 设置 → 协会 → R18 内容；Web 版在设置页连点标题区 5 下。
+- **换机/换环境**：桌面版复制 `~/Library/Application Support/NgPlusGuild/`（至少 `data/` 与 `env.local`）；Web 版 `pnpm install && pnpm db:migrate`，把 `data/` 带过去即可。
 
 ## 版本
 
-当前 **v1.0.0**。完整变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
+当前 **v2.0.0**（Electron 桌面版）。完整变更记录见 [CHANGELOG.md](./CHANGELOG.md)。
 
 ## 开发
 

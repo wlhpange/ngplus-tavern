@@ -33,3 +33,8 @@ ngplus-macbook-migration-*.zip
 .DS_Store
 .idea/
 .vscode/
+
+# Desktop / local QA artifacts
+dist/
+artifacts/
+research/
