@@ -65,6 +65,23 @@
 - 全新档 onboarding（choose / skip）仍无错误；onboarding、设置 Key UI、R18、肖像 bridge/最小窗口等此前回归仍通过。
 - 安装版无长时间运行内存/CPU 回归；生产包帧间隔数据见 DESKTOP-APP.md。
 
+## 验收反馈修复（2026-12-17 深夜）
+
+用户验收时发现两个问题，已复现并修复：
+
+1. **聊天发送后输入框残留文字**
+   - 根因：`Composer.submit()` 在 `await onSend(value)` 之后才 `setText("")`，而 `send()` 要等整段流式回复完成才 resolve，所以发送后文字一直留在框里，回复结束才清。
+   - 修复：调用 `onSend` 前立刻清空；发送失败且用户还没写新草稿时恢复原文；流式期间写下的新草稿不会被回复完成事件清掉。
+   - 验证：点击发送 60ms 后输入框为空且 `streamrow=1`（确实已在流式），240ms 仍为空；流式期间输入新草稿，回复完成后草稿保留；人为 abort POST 后原文恢复。
+2. **世界书编辑弹层打一个字就失焦到弹层大框**
+   - 根因：上一轮加的 Modal focus effect 依赖 `onClose`；EntryEditor 每次输入都重渲染并传入新 `onClose`，effect cleanup 把焦点还回旧按钮再重新 `dialog.focus()`，焦点落到 `.ngd-modal`。
+   - 修复：`onClose` 改走 ref，焦点/焦点陷阱 effect 依赖改为 `[]` 只在挂载时执行；Esc 仍用最新 onClose。
+   - 验证：在编辑条目 textarea 输入 `a` 后 activeElement 仍为 `TEXTAREA.ngd-textarea`，继续输入 `bc` 成功（52→55 字，`endsWith("abc")`）；关键词 input 也正常；Esc 关闭；编辑→保存→reload→再打开值完全一致。
+3. **安装时若应用正在运行会被直接替换/关闭（本轮发现）**
+   - `--install` 原先会 `rm -rf /Applications/二周目协会.app`；重建修复版时可能关掉了正在验收的窗口。
+   - 已改为：检测到安装版正在运行就中止并提示先 ⌘Q；用 `/Applications/.二周目协会.app.new.<pid>` ditto 后替换。以后不会强杀正在使用的窗口。
+   - 端到端验证：运行中 QA 窗口存在时执行 `--install` 返回 1，输出「检测到 … 正在运行（PID: …）」提示，没有「已安装」、app 目录 inode 未变；修复了 macOS bash 3.2 把 `$RUNNING）` 全角括号算进变量名导致报错无提示的问题（改用 `${RUNNING}`）。
+
 ## 已知残留（不阻塞本轮验收）
 
 以下来自静态审查，触发窗口较窄/改动面较大，本轮未动，留待后续：
@@ -82,4 +99,6 @@
 
 - `scripts/qa-bugfix-lifecycle.mjs`：运行时链接/marker、Key 重启、后端自动恢复、关闭窗口。
 - `scripts/qa-bugfix-home.mjs`：流式切会话隔离、加载中发送拦截、弹层快捷键/焦点/Esc。
+- `scripts/qa-bugfix-input-modal.mjs`：输入框发送即清空、流式草稿保留、失败恢复；世界书编辑弹层逐字输入焦点。
+- `scripts/qa-bugfix-worldbook-save.mjs`：世界书条目编辑→保存→reload→重开校验。
 - 既有：`qa-final-*.mjs`、`qa-packaged-onboarding.mjs` 等；本轮一次性的 `qa-buground-*` 调试脚本已在提交前清理。

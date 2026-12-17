@@ -118,7 +118,21 @@ SIZE=$(du -sh "$APP" | awk '{print $1}')
 printf '应用：%s\n大小：%s\n版本：%s (%s)\n' "$APP" "$SIZE" "$VERSION" "$BUILD_TAG"
 if { [ "$#" -ge 1 ] && [ "$1" = "--install" ]; } || [ "${NGPLUS_INSTALL:-0}" = "1" ]; then
   say "安装到 /Applications"
-  rm -rf "/Applications/$APP_NAME.app"
-  ditto "$APP" "/Applications/$APP_NAME.app"
+  INSTALL_APP="/Applications/$APP_NAME.app"
+  # Anchor to the main executable so Electron Helper processes and shell
+  # wrappers mentioning the path are not mistaken for an open window. Avoid a
+  # grep|head pipeline here: under set -o pipefail a SIGPIPE would exit silently.
+  RUNNING="$(pgrep -f "^$INSTALL_APP/Contents/MacOS/Electron( |$)" || true)"
+  RUNNING="$(printf '%s' "$RUNNING" | tr '\n' ' ')"
+  if [ -n "$RUNNING" ]; then
+    fail "检测到 ${INSTALL_APP} 正在运行（PID: ${RUNNING}）。请先在应用里按 ⌘Q 退出，再重新运行 scripts/build-electron.sh --install；安装脚本不会替你结束正在使用的窗口。"
+  fi
+  # Build the replacement next to the target, then swap, so a failed copy never
+  # leaves /Applications without an app and we never delete a running bundle.
+  INSTALL_TMP="/Applications/.$APP_NAME.app.new.$$"
+  rm -rf "$INSTALL_TMP"
+  ditto "$APP" "$INSTALL_TMP"
+  rm -rf "$INSTALL_APP"
+  mv "$INSTALL_TMP" "$INSTALL_APP"
   printf '已安装：/Applications/%s.app\n' "$APP_NAME"
 fi

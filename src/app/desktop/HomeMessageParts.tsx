@@ -222,12 +222,15 @@ export function Composer({ mode, busy, onSend }: ComposerProps) {
     const value = text.trim();
     if (!value || busy || sending) return;
     setSending(true);
+    // Clear the box the moment the message is handed off. Waiting for onSend()
+    // would keep the sent text sitting in the composer for the whole stream.
+    setText("");
     const ok = await onSend(value);
     setSending(false);
-    if (ok) {
-      setText((prev) => (prev === value ? "" : prev));
-      ref.current?.focus();
-    }
+    // If the send failed and the user has not started a new draft, give the
+    // text back so it is not lost. New drafts typed during the stream win.
+    if (!ok) setText((prev) => (prev ? prev : value));
+    ref.current?.focus();
   }
 
   const disabled = busy || sending;

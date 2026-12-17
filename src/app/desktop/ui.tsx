@@ -191,6 +191,11 @@ export function Modal({
   className?: string;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  // Mount-only: callers often pass an inline onClose that changes on every
+  // keystroke. Re-running this effect on every render would steal focus from
+  // the field back to the dialog container after each character.
   useEffect(() => {
     const dialog = dialogRef.current;
     const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -200,7 +205,7 @@ export function Modal({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === "Tab" && dialog) {
@@ -223,7 +228,7 @@ export function Modal({
       window.removeEventListener("keydown", onKey);
       if (previouslyFocused && previouslyFocused.isConnected) previouslyFocused.focus({ preventScroll: true });
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div
