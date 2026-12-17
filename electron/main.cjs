@@ -18,9 +18,16 @@ const { spawn } = require("node:child_process");
 
 const APP_NAME = "二周目协会";
 const APP_VERSION = "2.0.0";
-const DEFAULT_BUILD_TAG = "2026121719";
+const DEFAULT_BUILD_TAG = "2026121721";
 
 app.setName(APP_NAME);
+
+// QA harnesses can point at an isolated support directory. Isolate Electron's
+// Chromium userData (and therefore the single-instance lock) with it, so a QA
+// window can run beside the real app instead of colliding with its lock.
+if (process.env.NGPLUS_APP_SUPPORT) {
+  app.setPath("userData", path.join(process.env.NGPLUS_APP_SUPPORT, "electron-user-data"));
+}
 
 const DEV_URL = process.env.NGPLUS_DEV_URL || "";
 const DEV_BACKEND = process.env.NGPLUS_BACKEND_DIR || "";
@@ -41,6 +48,9 @@ let runtimeDir = "";
 let buildTag = DEFAULT_BUILD_TAG;
 let appReady = false;
 let lastBackendError = "";
+let isQuitting = false;
+let backendRecoveryTimer = null;
+let backendRecoveryAttempts = 0;
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -102,12 +112,25 @@ function ensureRuntime() {
   if (!fs.existsSync(path.join(src, "server.js"))) {
     throw new Error("应用资源缺少内置服务（Backend/server.js）。");
   }
+  const buildId = readText(path.join(src, "backend-build-id.txt"), "").trim() || buildTag;
+  const expected = "v2|" + buildTag + "|" + buildId;
   const marker = path.join(runtimeDir, ".ready");
-  if (!fs.existsSync(marker) || !fs.existsSync(path.join(runtimeDir, "server.js"))) {
+  let current = "";
+  try { current = fs.readFileSync(marker, "utf8").trim(); } catch { current = ""; }
+  if (current !== expected || !fs.existsSync(path.join(runtimeDir, "server.js"))) {
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     ensureDir(runtimeDir);
-    fs.cpSync(src, runtimeDir, { recursive: true });
-    fs.writeFileSync(marker, buildTag + "\n");
+    try {
+      // Keep pnpm's relative symlinks relative. Node's default copy rewrites
+      // them to absolute paths inside the movable .app, breaking the cache
+      // when the app bundle is moved or deleted after the first launch.
+      fs.cpSync(src, runtimeDir, { recursive: true, verbatimSymlinks: true });
+    } catch {
+      fs.rmSync(runtimeDir, { recursive: true, force: true });
+      ensureDir(runtimeDir);
+      fs.cpSync(src, runtimeDir, { recursive: true, dereference: true });
+    }
+    fs.writeFileSync(marker, expected + "\n");
   }
   return runtimeDir;
 }
@@ -157,8 +180,15 @@ function writeEnvKey(file, envName, value) {
     out.push(envName + "=" + value);
   }
   ensureDir(path.dirname(file));
-  fs.writeFileSync(file, out.join("\n") + "\n", { mode: 0o600 });
-  try { fs.chmodSync(file, 0o600); } catch { /* best effort */ }
+  const tmp = file + ".tmp-" + process.pid + "-" + Date.now();
+  try {
+    fs.writeFileSync(tmp, out.join("\n") + "\n", { mode: 0o600 });
+    try { fs.chmodSync(tmp, 0o600); } catch { /* best effort */ }
+    fs.renameSync(tmp, file);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    throw e;
+  }
 }
 
 function getFreePort() {
@@ -186,6 +216,7 @@ async function waitForHealth(port, timeoutMs) {
 }
 
 function stopBackend() {
+  if (backendRecoveryTimer) { clearTimeout(backendRecoveryTimer); backendRecoveryTimer = null; }
   if (!backendProc) return Promise.resolve();
   backendStopping = true;
   const proc = backendProc;
@@ -201,6 +232,7 @@ function stopBackend() {
 }
 
 async function startBackend() {
+  if (isQuitting) return;
   if (DEV_URL && !DEV_BACKEND) {
     backendOrigin = new URL(DEV_URL).origin;
     appOrigin = backendOrigin;
@@ -223,25 +255,56 @@ async function startBackend() {
     NEXT_TELEMETRY_DISABLED: "1",
   };
   const serverPath = path.join(cwd, "server.js");
-  const proc = spawn(nodeBinary(), [serverPath], {
-    cwd,
-    env,
-    stdio: ["ignore", logFd, logFd],
-  });
+  let proc;
+  try {
+    proc = spawn(nodeBinary(), [serverPath], {
+      cwd,
+      env,
+      stdio: ["ignore", logFd, logFd],
+    });
+  } finally {
+    // The child owns its copies of the log fds; close the parent's copy.
+    try { fs.closeSync(logFd); } catch { /* ignore */ }
+  }
   backendProc = proc;
   proc.on("exit", (code) => {
     if (!backendStopping && backendProc === proc) {
       backendProc = null;
       lastBackendError = "本地服务意外退出（" + code + "）";
+      scheduleBackendRecovery();
     }
   });
   const healthy = await waitForHealth(backendPort, 45000);
   if (!healthy) {
     lastBackendError = readText(logFile, "").slice(-1500);
+    try { proc.kill("SIGTERM"); } catch { /* ignore */ }
+    if (backendProc === proc) backendProc = null;
     throw new Error("本地服务没有在预期时间内启动。\n" + lastBackendError);
   }
   backendOrigin = "http://127.0.0.1:" + backendPort;
   appOrigin = backendOrigin;
+  backendRecoveryAttempts = 0;
+}
+
+function scheduleBackendRecovery() {
+  if ((DEV_URL && !DEV_BACKEND) || isQuitting || !appReady || backendRecoveryTimer) return;
+  if (backendRecoveryAttempts >= 3) {
+    try { fs.appendFileSync(logFile, "\n[electron] backend recovery gave up after 3 attempts\n"); } catch { /* ignore */ }
+    return;
+  }
+  backendRecoveryAttempts++;
+  backendRecoveryTimer = setTimeout(async () => {
+    backendRecoveryTimer = null;
+    if (isQuitting) return;
+    try {
+      // Keep the same port so the already-loaded renderer's relative /api calls work again.
+      await startBackend();
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("ngd:command", "backend-restarted");
+    } catch (e) {
+      lastBackendError = e instanceof Error ? e.message : String(e);
+      scheduleBackendRecovery();
+    }
+  }, 800);
 }
 
 async function restartBackend() {
@@ -282,20 +345,20 @@ function buildMenu() {
     {
       label: APP_NAME,
       submenu: [
-        { role: "about" },
+        { role: "about", label: "关于 " + APP_NAME },
         { type: "separator" },
-        { role: "hide" },
-        { role: "hideOthers" },
-        { role: "unhide" },
+        { role: "hide", label: "隐藏 " + APP_NAME },
+        { role: "hideOthers", label: "隐藏其他" },
+        { role: "unhide", label: "全部显示" },
         { type: "separator" },
-        { role: "quit" },
+        { role: "quit", label: "退出 " + APP_NAME },
       ],
     },
     {
       label: "编辑",
       submenu: [
-        { role: "undo" }, { role: "redo" }, { type: "separator" },
-        { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" },
+        { role: "undo", label: "撤销" }, { role: "redo", label: "重做" }, { type: "separator" },
+        { role: "cut", label: "剪切" }, { role: "copy", label: "复制" }, { role: "paste", label: "粘贴" }, { role: "selectAll", label: "全选" },
       ],
     },
     { label: "前往", submenu: navSubmenu },
@@ -306,13 +369,20 @@ function buildMenu() {
         { label: "缩小界面字号", accelerator: "CmdOrCtrl+-", click: () => applyCommand("scale-down") },
         { label: "恢复默认字号", accelerator: "CmdOrCtrl+0", click: () => applyCommand("scale-reset") },
         { type: "separator" },
-        { role: "togglefullscreen" },
-        ...(IS_DEV ? [{ type: "separator" }, { role: "reload" }, { role: "toggleDevTools" }] : []),
+        { role: "togglefullscreen", label: "切换全屏" },
+        ...(IS_DEV ? [{ type: "separator" }, { role: "reload", label: "重新载入" }, { role: "toggleDevTools", label: "开发者工具" }] : []),
       ],
     },
     {
       label: "窗口",
-      submenu: [{ role: "minimize" }, { role: "zoom" }, { type: "separator" }, { role: "front" }],
+      submenu: [
+        { label: "关闭窗口", accelerator: "CmdOrCtrl+W", click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); } },
+        { type: "separator" },
+        { role: "minimize", label: "最小化" },
+        { role: "zoom", label: "缩放" },
+        { type: "separator" },
+        { role: "front", label: "前置全部窗口" },
+      ],
     },
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
@@ -484,11 +554,11 @@ function registerIpc() {
       return { ok: false, error: "不支持的 Key 名称。" };
     }
     if (/[\r\n]/.test(value)) return { ok: false, error: "Key 不能包含换行。" };
+    if (DEV_URL && !DEV_BACKEND) {
+      return { ok: false, error: "开发预览模式不会自动重启本地服务：请在项目根 .env.local 写入该 Key 后重启 dev server，或使用安装版。" };
+    }
     try {
       writeEnvKey(envFile, envName, value.trim());
-      if (DEV_URL && !DEV_BACKEND) {
-        return { ok: true };
-      }
       await restartBackend();
       return { ok: true };
     } catch (e) {
@@ -518,8 +588,11 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on("before-quit", () => {
-  void stopBackend();
+app.on("before-quit", (event) => {
+  if (isQuitting) return;
+  isQuitting = true;
+  event.preventDefault();
+  void stopBackend().finally(() => { app.quit(); });
 });
 
 app.on("window-all-closed", () => {

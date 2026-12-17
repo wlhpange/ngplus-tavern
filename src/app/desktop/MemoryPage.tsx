@@ -532,6 +532,8 @@ export default function MemoryPage() {
 
   const chooseMaster = useCallback(
     (id: string) => {
+      // Switching while a write/reload is in flight lets the old response clobber the new selection.
+      if (busyRef.current !== null) return;
       if (id === masterId) {
         if (scope !== "") setScope("");
         return;
@@ -546,6 +548,7 @@ export default function MemoryPage() {
 
   const chooseScope = useCallback(
     (id: string) => {
+      if (busyRef.current !== null) return;
       if (id === scope) return;
       setScope(id);
       setEditing(null);
@@ -858,6 +861,7 @@ export default function MemoryPage() {
                   type="button"
                   className={cx("ngd-mem-master", allMode && "is-on")}
                   aria-pressed={allMode}
+                  disabled={busy !== null}
                   onClick={() => chooseMaster(ALL_MASTERS)}
                 >
                   <Avatar name="全" size={26} className="ngd-mem-allavatar" />
@@ -872,6 +876,7 @@ export default function MemoryPage() {
                       type="button"
                       className={cx("ngd-mem-master", on && "is-on")}
                       aria-pressed={on}
+                      disabled={busy !== null}
                       onClick={() => chooseMaster(m.id)}
                     >
                       <Avatar name={m.name} url={m.avatar ?? null} size={26} />
@@ -893,6 +898,7 @@ export default function MemoryPage() {
                   className={cx("ngd-mem-scope", isPermanent && "is-on")}
                   style={{ ["--sc" as string]: "var(--n-gold)" }}
                   aria-pressed={isPermanent}
+                  disabled={busy !== null}
                   onClick={() => chooseScope("")}
                 >
                   <span className="ngd-mem-scopeicon">
@@ -923,6 +929,7 @@ export default function MemoryPage() {
                         className={cx("ngd-mem-scope", on && "is-on")}
                         style={{ ["--sc" as string]: "var(--n-aqua)" }}
                         aria-pressed={on}
+                        disabled={busy !== null}
                         title={`对话「${s.title}」`}
                         onClick={() => chooseScope(s.id)}
                       >

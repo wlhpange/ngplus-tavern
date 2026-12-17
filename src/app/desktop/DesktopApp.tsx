@@ -298,6 +298,8 @@ export default function DesktopApp() {
     if (!ready || !onboarding?.onboarded) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey || e.altKey) return;
+      // Do not navigate/scale the page behind an open dialog, lightbox or palette.
+      if (document.querySelector(".ngd-modal, .ngd-lightbox")) return;
       const key = e.key;
       if (key === ",") {
         e.preventDefault();
@@ -309,6 +311,7 @@ export default function DesktopApp() {
         setPaletteOpen((v) => !v);
         return;
       }
+      if (document.querySelector(".ngd-palette")) return;
       if (key === "=" || key === "+") {
         e.preventDefault();
         nudgeScale(0.05);
@@ -348,6 +351,7 @@ export default function DesktopApp() {
     const bridge = window.ngd;
     if (!bridge?.onCommand) return;
     return bridge.onCommand((cmd) => {
+      if (cmd !== "backend-restarted" && document.querySelector(".ngd-modal, .ngd-lightbox, .ngd-palette")) return;
       if (cmd.startsWith("nav:")) {
         const target = cmd.slice(4) as PageKey;
         if (PAGES.includes(target)) navigate(target);
@@ -359,9 +363,11 @@ export default function DesktopApp() {
         nudgeScale(-0.05);
       } else if (cmd === "scale-reset") {
         resetScale();
+      } else if (cmd === "backend-restarted") {
+        toast("本地服务已自动重新连上。", "info");
       }
     });
-  }, [navigate, openSettings, nudgeScale, resetScale]);
+  }, [navigate, openSettings, nudgeScale, resetScale, toast]);
 
   const activeMaster = useMemo(
     () => masters.find((m) => m.id === activeMasterId) ?? masters.find((m) => m.isOfficial) ?? masters[0],

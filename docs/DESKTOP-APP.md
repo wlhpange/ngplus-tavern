@@ -40,9 +40,9 @@
 │  main.cjs  单实例 · 窗口 · 菜单 · 文件对话框 · 后端守护       │
 │  preload.cjs  contextBridge → window.ngd                     │
 │                                                              │
-│  Resources/app  ── /desktop React + CSS 渲染层（1440×900）    │
-│  Resources/Backend  Next.js standalone（与旧版同一套 API）    │
-│  Resources/Runtime/node  通用 Node 24（与 better-sqlite3 同 ABI）│
+│  Resources/app  ── Electron 主进程 / preload / loading 入口   │
+│  Resources/Backend  Next.js standalone（API + /desktop 渲染层）│
+│  Resources/Runtime/node  包内 Node（与构建机同 ABI，当前 24.x）│
 └──────────────────────────────────┬───────────────────────────┘
                                    │ 127.0.0.1:<随机端口> (仅回环)
                  ┌─────────────────▼──────────────────┐
@@ -54,11 +54,12 @@
 ### 启动流程
 
 1. 单实例锁；立即显示带星门的 loading 窗口（不是白屏）。
-2. 首次运行时把 `Resources/Backend` 复制到 `Application Support/NgPlusGuild/runtime-electron-<build>/`（不写只读签名包）。
+2. 首次运行时把 `Resources/Backend` 复制到 `Application Support/NgPlusGuild/runtime-electron-<build>/`（不写只读签名包）；保留 pnpm 相对符号链接让缓存自包含，并用 `backend-build-id.txt` 校验，同 tag 重建也会自动刷新。
 3. 如果没有存档，从 `Backend/seed-data/ngplus.db` 播种；已有数据完全不碰。
 4. 选空闲端口，用包内 Node 启动 `server.js`，把 `env.local` 的值合并进进程环境。
 5. 轮询 `/api/health`，通过后加载 `http://127.0.0.1:<port>/desktop`。
-6. 退出（⌘Q / 关闭窗口）时先 `SIGTERM` 后端，4 秒不退再 `SIGKILL`。
+6. 退出（⌘Q / ⌘W / 关闭窗口）时等待 `SIGTERM` 后端，4 秒不退再 `SIGKILL`，之后主进程才退出。
+7. 后端意外退出时自动用同一端口重启（最多 3 次），恢复后主厅提示「本地服务已自动重新连上」。
 
 ### 主进程 IPC 桥
 
@@ -103,9 +104,12 @@ scripts/build-electron.sh --install
 - 产物：`dist/二周目协会.app`；安装到 `/Applications/二周目协会.app`（会替换旧版）。
 - 本次最终构建标签：`2026121721`（`/Applications/二周目协会.app` 即此版本）。
 - 脚本会生成干净的 `Backend/seed-data/ngplus.db`，不触碰用户真实数据。
+- 干净克隆无需先手动下载 Electron：脚本检测到 `node_modules/electron/dist/Electron.app` 缺失时会执行 `node node_modules/electron/install.js`。
+- 运行时缓存按 `backend-build-id.txt` 校验；复制保留相对符号链接（缓存自包含，移动 / 删除 .app 后仍可启动）。
 - 构建后可设置 `NGPLUS_BUILD_TAG` 区分运行时缓存（`runtime-electron-<tag>`）。
 - 开发预览：先 `pnpm dev`（或指定端口），再 `NGPLUS_DEV_URL=http://127.0.0.1:39002/desktop pnpm desktop:dev`。
-- QA 环境变量：`NGPLUS_DATA_DIR`、`NGPLUS_ENV_FILE`、`NGPLUS_APP_SUPPORT`、`NGPLUS_INITIAL_PAGE`、`NGPLUS_INITIAL_TAB`、`NGPLUS_INITIAL_MODE`、`NGPLUS_QA_TEXT_SCALE`。
+- QA 环境变量：`NGPLUS_DATA_DIR`、`NGPLUS_ENV_FILE`、`NGPLUS_APP_SUPPORT`（同时隔离 Electron userData / 单实例锁）、`NGPLUS_INITIAL_PAGE`、`NGPLUS_INITIAL_TAB`、`NGPLUS_INITIAL_MODE`、`NGPLUS_QA_TEXT_SCALE`。
+- QA 启动器：`scripts/launch-qa.sh [page] [tab] [mode]`（自动清除 `ELECTRON_RUN_AS_NODE`，只清理旧 QA 实例，不碰正式 app）。
 
 ## 数据与安全
 
@@ -117,6 +121,8 @@ scripts/build-electron.sh --install
 ## 验证与手感
 
 最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121721)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：48 个文件 / 488 条通过；`pnpm exec tsc --noEmit`：0 错。
+
+> 2026-12-17 晚另做了一轮 bug 巡检：3 份只读静态审查 + 安装版动态回归，修复了运行时缓存自包含、Electron 自动下载、退出等待/后端自动恢复、Home 流式与加载竞态、导出上限、记忆/世界书/委托竞态等。详见 [BUG-TEST.md](./BUG-TEST.md)。
 
 ### 安装版 Electron 真机（Playwright `_electron`，1440×900）
 

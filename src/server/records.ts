@@ -121,7 +121,8 @@ export interface RecordsResult {
 }
 
 const DEFAULT_LIMIT = 40;
-const MAX_LIMIT = 200;
+// 导出接口单次最多取 5000 条，这里不能把它裁到 200（否则「导出全部流水」其实只导最近 200 条）。
+const MAX_LIMIT = 5000;
 
 export function queryRecords(
   db: Db,

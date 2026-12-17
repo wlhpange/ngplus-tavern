@@ -19,6 +19,10 @@ say() { printf '\n\033[1;33m==> %s\033[0m\n' "$1"; }
 fail() { printf '\n\033[1;31m[build] %s\033[0m\n' "$1" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "缺少命令：$1"; }
 for c in node curl sqlite3 ditto rsync codesign plutil; do need "$c"; done
+if [ ! -d "$ELECTRON_APP" ]; then
+  say "0/7 下载 Electron 运行时（首次构建）"
+  ( cd "$ROOT" && node node_modules/electron/install.js ) || fail "Electron 运行时下载失败；请检查网络后重试"
+fi
 [ -d "$ELECTRON_APP" ] || fail "找不到 Electron 运行时（node_modules/electron/dist/Electron.app）"
 [ -f "$ROOT/electron/main.cjs" ] || fail "缺少 electron/main.cjs"
 
@@ -37,6 +41,9 @@ rsync -a --delete "$ROOT/.next/static/" "$BUILD/backend/.next/static/"
 rsync -a --delete "$ROOT/public/" "$BUILD/backend/public/"
 rm -rf "$BUILD/backend/data" "$BUILD/backend/seed-data"
 printf '%s\n' "$VERSION ($BUILD_TAG)" > "$BUILD/backend/backend-version.txt"
+# Unique per build: the app compares this with its runtime cache marker and
+# recopies the backend when a rebuild reused the same build tag.
+printf '%s\n' "$BUILD_TAG-$(date +%s)-$RANDOM" > "$BUILD/backend/backend-build-id.txt"
 
 # --------------------------------------------------------------- 2. seed DB
 say "3/7 生成干净的首次启动数据库"
@@ -47,6 +54,7 @@ SEED_LOG="$BUILD/seed-backend.log"
 ( cd "$BUILD/backend" && exec env DATABASE_PATH="$EMPTY/ngplus.db" PORT="$SEED_PORT" HOSTNAME=127.0.0.1 CRON_ENABLED=0 NODE_ENV=production "$NODE_BIN" server.js > "$SEED_LOG" 2>&1 ) &
 SEED_PID=$!
 cleanup_seed() { kill "$SEED_PID" 2>/dev/null || true; wait "$SEED_PID" 2>/dev/null || true; }
+trap cleanup_seed EXIT
 trap 'cleanup_seed; exit 130' INT TERM
 HEALTH=""
 for _ in $(seq 1 120); do

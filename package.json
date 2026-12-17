@@ -11,7 +11,7 @@
     "dev": "next dev",
     "build": "node scripts/build.mjs",
     "build:electron": "scripts/build-electron.sh",
-    "desktop:dev": "NGPLUS_DEV_URL=http://127.0.0.1:39002/desktop electron electron/main.cjs",
+    "desktop:dev": "env -u ELECTRON_RUN_AS_NODE NGPLUS_DEV_URL=http://127.0.0.1:39002/desktop electron electron/main.cjs",
     "start": "next start",
     "db:migrate": "tsx src/server/db/migrate.ts",
     "icons": "node scripts/gen-icons.mjs",

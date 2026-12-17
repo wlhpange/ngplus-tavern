@@ -1,6 +1,6 @@
 # 更新日志
 
-+## v2.0.0 — 2026-12-17 · Electron 桌面版
+## v2.0.0 — 2026-12-17 · Electron 桌面版
 
 桌面端整体更换引擎：**Electron 45 + 全新 React/CSS 桌面渲染层**（`/desktop`）。业务、提示词、SQLite 存档、全部 API 与旧版共用；macOS 桌面版安装包使用打包的 Node runtime + Next.js standalone 后端。本版在 `feat/electron-desktop` 分支。
 
@@ -27,6 +27,19 @@
 - 移除旧 SwiftUI 桌面实现（`macos/`、旧文档、旧截图、SwiftUI 构建辅助脚本）。
 - 移除 119MB 的 `research/` 参考素材、旧原生截图产物、根目录散落参考图、`build/` 构建暂存。
 - 图标资源固定到 `electron/AppIcon.icns`，干净克隆可重新构建；QA 脚本整理命名。
+
+### Bug 巡检修复（2026-12-17 晚）
+
+详见 [docs/BUG-TEST.md](./docs/BUG-TEST.md)。
+
+- 运行时缓存改用相对符号链接（自包含）+ `backend-build-id.txt` 校验；同 tag 重建自动刷新。
+- 干净克隆构建自动下载 Electron 运行时；补 seed 清理 trap；build 不再依赖旧 SwiftUI staging。
+- 退出时等待后端停止（SIGTERM→4s SIGKILL）；后端意外退出自动同端口重启并向页面提示。
+- 菜单补「关闭窗口 ⌘W」，role 标签中文化；Key 文件名透写原子化、log fd 泄漏修复。
+- QA 用独立 userData/单实例锁，`launch-qa.sh` 不再全局 kill 正式 app；清除 `ELECTRON_RUN_AS_NODE`。
+- Home：流式 delta 绑定发起上下文、加载窗口禁发、timeline 请求序号、发送中跳过 quiet 刷新、通知合并、配图失败复位、弹层打开屏蔽导航快捷键、Modal 焦点陷阱、会话删除/改名/开场白刷新修复。
+- 页面：导出流水上限 200→5000；称号计数统一；记忆书/世界书写操作期间禁止切换；委托异议离开后不再拉回主厅。
+- 复测：`tsc` 0 错、`pnpm test` 488 条通过；安装版生命周期/Home 竞态/onboarding 回归全过。
 
 
 ## v1.0.0 — 2026-11-25

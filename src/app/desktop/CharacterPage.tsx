@@ -334,7 +334,7 @@ function HeroCard({
               <i aria-hidden />
               <span>累计 {fmtInt(data.totalXp)} XP</span>
               <i aria-hidden />
-              <span>已获 {data.titles.length} 枚称号</span>
+              <span>已获 {data.titles.filter((t) => !t.startsWith("ach_")).length} 枚称号</span>
             </p>
           </div>
         </div>

@@ -118,12 +118,16 @@ export default function HomePage() {
   const noticeSeq = useRef(0);
   const noticeTimers = useRef<number[]>([]);
   const showJumpRef = useRef(false);
+  const timelineSeqRef = useRef(0);
+  const sendingRef = useRef(false);
+  const sendTargetRef = useRef<{ mode: Mode; sessionId: string | null } | null>(null);
   modeRef.current = mode;
   sessionRef.current = sessionId;
   itemsRef.current = items;
   masterNameRef.current = masterName;
   sceneBusyRef.current = sceneBusy;
   showJumpRef.current = showJump;
+  sendingRef.current = sending;
 
   const sendingHere = sending && sendingCtx?.mode === mode && sendingCtx?.sessionId === sessionId;
   const busy = sending || serverPending;
@@ -168,7 +172,12 @@ export default function HomePage() {
   // MARK: timeline loading
 
   const loadTimeline = useCallback((m: Mode, sess?: string | null, opts?: { quiet?: boolean }) => {
-    if (!opts?.quiet) {
+    const quiet = Boolean(opts?.quiet);
+    // A quiet poll/visibility refresh during a send can mark pending=true or
+    // re-deliver the user row under its real id while the SSE is still open.
+    if (quiet && (sendingRef.current || itemsRef.current === null)) return;
+    const seq = ++timelineSeqRef.current;
+    if (!quiet) {
       setItems(null);
       setChatNextBefore(null);
       positioned.current = false;
@@ -192,6 +201,9 @@ export default function HomePage() {
     fetch("/api/chat?" + q.toString())
       .then((r) => r.json())
       .then((d: HistoryResponse) => {
+        // Ignore out-of-order responses from an older mode/session request.
+        if (seq !== timelineSeqRef.current) return;
+        if (quiet && sendingRef.current) return;
         if (d.masterName) setMasterName(d.masterName);
         if (d.masterAvatar !== undefined) setMasterAvatar(d.masterAvatar ?? null);
         if (d.background !== undefined) setBackground(d.background ?? null);
@@ -199,8 +211,8 @@ export default function HomePage() {
         const msgs: TimelineItem[] = (d.messages ?? []).map((message) => ({ type: "message", message }));
         const sets: TimelineItem[] = (d.settlements ?? []).map((settlement) => ({ type: "settlement", settlement }));
         const add = mergeItems(msgs, sets);
-        setItems((prev) => (opts?.quiet ? mergeItems(prev ?? [], add) : add));
-        if (!opts?.quiet) setChatNextBefore(d.nextBefore ?? null);
+        setItems((prev) => (quiet ? mergeItems(prev ?? [], add) : add));
+        if (!quiet) setChatNextBefore(d.nextBefore ?? null);
         if (d.greeting !== undefined) setGreeting(d.greeting ?? null);
         if (d.activeMasterId !== undefined) setActiveChatMasterId(d.activeMasterId ?? null);
         if (!since) setUserSpoke((d.messages ?? []).some((m2) => m2.role === "user"));
@@ -211,11 +223,14 @@ export default function HomePage() {
         setServerPending(Boolean(d.pending));
       })
       .catch(() => {
-        if (opts?.quiet) return;
+        if (seq !== timelineSeqRef.current) return;
+        if (quiet) return;
         setItems([]);
         setError("没能翻开协会的登记簿，刷新一下再试。");
       });
   }, []);
+
+  useEffect(() => () => { timelineSeqRef.current++; }, []);
 
   // First load.
   const didInit = useRef(false);
@@ -275,6 +290,9 @@ export default function HomePage() {
     if (id === sessionRef.current) return;
     nearBottom.current = true;
     positioned.current = false;
+    // Mark the target immediately; the composer is disabled while items are
+    // null, so an in-flight click cannot send into the previously active session.
+    setSessionId(id);
     loadTimeline("chat", id);
   }, [loadTimeline]);
 
@@ -292,7 +310,7 @@ export default function HomePage() {
   }, [selectSession, toast]);
 
   const renameSession = useCallback(async (s: ChatSessionSummary) => {
-    const title = await prompt({ title: "给这段对话起个名字", label: "对话标题", initial: s.title, placeholder: "这段对话的名字", maxLength: 60, confirmText: "改名" });
+    const title = await prompt({ title: "给这段对话起个名字", label: "对话标题", initial: s.title, placeholder: "这段对话的名字", maxLength: 40, confirmText: "改名" });
     if (!title || title === s.title) return;
     try {
       const res = await fetch("/api/chat/sessions", {
@@ -319,7 +337,13 @@ export default function HomePage() {
       const d = (await res.json()) as { ok?: boolean; nextSessionId?: string | null; error?: string };
       if (!res.ok || d.error) { toast(d.error ?? "删除失败。", "error"); return; }
       toast("这段对话已经收进碎纸机。", "info");
-      loadTimeline("chat", d.nextSessionId ?? null);
+      if (s.id === sessionRef.current) {
+        loadTimeline("chat", d.nextSessionId ?? null);
+      } else {
+        // Deleting a side conversation should not jump the reader away from the one they are reading.
+        setSessions((prev) => prev.filter((x) => x.id !== s.id));
+        loadTimeline("chat", sessionRef.current, { quiet: true });
+      }
     } catch { toast("网络不通，删除失败。", "error"); }
   }, [confirm, loadTimeline, toast]);
 
@@ -460,6 +484,11 @@ export default function HomePage() {
     if (!sceneBusy) return;
     const messageId = sceneBusy;
     let stopped = false;
+    const clearGenerating = () => setItems((prev) => (prev ?? []).map((it) =>
+      it.type === "message" && it.message.id === messageId
+        ? { ...it, message: { ...it.message, generating: false } }
+        : it,
+    ));
     const tick = async () => {
       try {
         const res = await fetch("/api/chat/image?messageId=" + encodeURIComponent(messageId));
@@ -476,11 +505,15 @@ export default function HomePage() {
           return;
         }
         if (d.status === "error") {
+          clearGenerating();
           toast(d.error ?? "配图失败。", "error");
           setSceneBusy(null);
           return;
         }
-        if (d.status === "idle") setSceneBusy(null);
+        if (d.status === "idle") {
+          clearGenerating();
+          setSceneBusy(null);
+        }
       } catch { /* keep polling */ }
     };
     const timer = window.setInterval(() => void tick(), 3000);
@@ -492,7 +525,7 @@ export default function HomePage() {
 
   const handleDeleteMessage = useCallback(async (id: string) => {
     if (id.startsWith("local_")) {
-      setItems((prev) => (prev ?? []).filter((it) => itemKey(it) !== id));
+      toast("这条消息还在发送，等它落地后再删。", "info");
       return;
     }
     const ok = await confirm({ title: "删除这条消息？", message: "这条消息与它的配图会一起离开登记簿。", confirmText: "删除", tone: "danger" });
@@ -511,9 +544,11 @@ export default function HomePage() {
 
   const send = useCallback(async (text: string): Promise<boolean> => {
     const value = text.trim();
-    if (!value || sending || serverPending) return false;
+    if (!value || sending || serverPending || itemsRef.current === null) return false;
     const m = mode;
     const sess = sessionId;
+    sendingRef.current = true;
+    sendTargetRef.current = { mode: m, sessionId: sess };
     const localId = "local_u_" + Date.now();
     const optimistic: TimelineItem = {
       type: "message",
@@ -554,8 +589,15 @@ export default function HomePage() {
           if (!line) continue;
           let evt: { type?: string; text?: string } & Partial<ChatResponse>;
           try { evt = JSON.parse(line) as { type?: string; text?: string } & Partial<ChatResponse>; } catch { continue; }
-          if (evt.type === "delta" && typeof evt.text === "string") setStreamingReply((s) => s + evt.text);
-          else if (evt.type === "reset") setStreamingReply("");
+          const target = sendTargetRef.current;
+          const currentTarget = Boolean(target)
+            && target!.mode === modeRef.current
+            && (target!.mode === "quest" || target!.sessionId === sessionRef.current);
+          if (evt.type === "delta" && typeof evt.text === "string") {
+            if (currentTarget) setStreamingReply((s) => s + evt.text);
+          } else if (evt.type === "reset") {
+            if (currentTarget) setStreamingReply("");
+          }
           else if (evt.type === "done") doneEvent = evt as ChatResponse;
           else if (evt.type === "error") failed = evt.error ?? "会长那边出了点状况，请稍后再试。";
         }
@@ -588,7 +630,7 @@ export default function HomePage() {
           return mergeItems(base, additions);
         });
         setUserSpoke(true);
-        const reminders = data.reminderNotices ?? data.settlementNotices ?? [];
+        const reminders = Array.from(new Set([...(data.reminderNotices ?? []), ...(data.settlementNotices ?? [])]));
         if (reminders.length) addNotices(reminders);
         if (data.ceremony) ctx.showCeremony(data.ceremony);
       }
@@ -598,6 +640,8 @@ export default function HomePage() {
       setError(e instanceof Error && e.message ? e.message : "网络不通，消息没能送到协会。");
       return false;
     } finally {
+      sendingRef.current = false;
+      sendTargetRef.current = null;
       setSending(false);
       setSendingCtx(null);
       setStreamingReply("");
@@ -692,7 +736,7 @@ export default function HomePage() {
               <div className="ngd-chatmast-sub">{mode === "chat" ? "酒馆 · 在这里不必成为谁" : "任务 · 把想做的事锻造成委托"}</div>
             </div>
             <div className="ngd-chatmast-right">
-              {busy ? (
+              {showTyping ? (
                 <span className="ngd-typing-status"><i /><i /><i /> 正在回复</span>
               ) : null}
             </div>
@@ -719,7 +763,7 @@ export default function HomePage() {
             <div className="ngd-messagearea ngd-scroll" ref={scrollRef} onScroll={onScroll}>
               {items === null ? (
                 <div className="ngd-chat-loading"><Spinner label="正在翻开登记簿……" /></div>
-              ) : allItems.length === 0 && !showTyping && !streamingReply ? (
+              ) : allItems.length === 0 && !showTyping ? (
                 <div className="ngd-chat-empty">
                   <div className="ngd-chat-empty-star"><Sparkles size={28} strokeWidth={1.2} /></div>
                   <h2>协会的门虚掩着，灯火还亮着。</h2>
@@ -748,7 +792,7 @@ export default function HomePage() {
                     </div>
                   ) : null}
                   {listNodes}
-                  {showTyping || streamingReply ? (
+                  {showTyping ? (
                     <div className="ngd-msgrow is-master ngd-streamrow">
                       <Avatar name={masterName} url={normalURL} size={28} className="ngd-msgavatar" />
                       <div className="ngd-msgmain">
@@ -783,7 +827,7 @@ export default function HomePage() {
               </div>
             ) : null}
             {error ? <InlineError onRetry={() => loadTimeline(modeRef.current, modeRef.current === "chat" ? sessionRef.current : null)}>{error}</InlineError> : null}
-            <Composer mode={mode} busy={busy} onSend={send} />
+            <Composer mode={mode} busy={busy || items === null} onSend={send} />
             <div className="ngd-composer-hint">
               <span>所有数值都由协会账本结算</span>
               <span>Enter 发送 · Shift+Enter 换行 · 会长由 AI 扮演</span>
@@ -928,7 +972,9 @@ export default function HomePage() {
           onClose={() => setGreetingEditorOpen(false)}
           onSaved={() => {
             toast("开场白已经写好。", "success");
-            if (modeRef.current === "chat") loadTimeline("chat", sessionRef.current, { quiet: true });
+            // Incremental responses omit greeting/sessions — reload fully so the
+            // new first greeting + alternate list take effect immediately.
+            if (modeRef.current === "chat") loadTimeline("chat", sessionRef.current);
             void refreshShell();
           }}
         />

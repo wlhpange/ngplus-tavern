@@ -709,6 +709,11 @@ export default function QuestsPage() {
 
   const boardSeq = useRef(0);
   const actionLockRef = useRef(false);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
 
   // --- 档案室 ---
   const [archive, setArchive] = useState<ArchiveState | null>(null);
@@ -961,6 +966,7 @@ export default function QuestsPage() {
           maxLength: 300,
         });
         if (text === null) return;
+        if (!aliveRef.current) return;
         const message = text.trim();
         if (!message) {
           toast("异议的话还没写呢。", "error");
@@ -1010,15 +1016,19 @@ export default function QuestsPage() {
         }
         if (failed) throw new Error(failed);
         if (!done) throw new Error("连接中断了，异议没能递到会长手里，请再试一次。");
+        // The user may have navigated away while the dispute stream was in flight.
+        // Never yank them back to the hall from an unmounted page.
+        if (!aliveRef.current) return;
         toast("异议已递到会长手里，会长正在复核。", "gold");
         goHome();
       } catch (e) {
+        if (!aliveRef.current) return;
         const msg = e instanceof Error && e.message ? e.message : "异议没能递到会长手里，请稍后再试。";
         setActionError(msg);
         toast(msg, "error");
       } finally {
         actionLockRef.current = false;
-        setDisputeBusyId(null);
+        if (aliveRef.current) setDisputeBusyId(null);
       }
     },
     [prompt, toast, goHome],

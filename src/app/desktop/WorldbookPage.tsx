@@ -315,10 +315,12 @@ function ErrorNote({
 const BookRow = memo(function BookRow({
   book,
   active,
+  disabled,
   onSelect,
 }: {
   book: Book;
   active: boolean;
+  disabled?: boolean;
   onSelect: (id: string) => void;
 }) {
   return (
@@ -326,6 +328,7 @@ const BookRow = memo(function BookRow({
       type="button"
       className={cx("ngd-wb-bookrow", active && "is-on")}
       aria-current={active ? "true" : undefined}
+      disabled={disabled}
       onClick={() => onSelect(book.id)}
     >
       <span className="ngd-wb-bookicon" aria-hidden>
@@ -833,6 +836,7 @@ export default function WorldbookPage() {
   const actionBusyRef = useRef<BookAction>(null);
   const entryBusyRef = useRef<string | null>(null);
   const editorSeq = useRef(0);
+  const actionLockRef = useRef(false);
 
   // ---- loaders ----
 
@@ -949,7 +953,12 @@ export default function WorldbookPage() {
 
   // ---- callbacks ----
 
+  // Any in-flight write refreshes the book it started on; block switching books
+  // meanwhile so an old book's refresh cannot capture a newly selected book.
+  actionLockRef.current = actionBusy !== null || assignBusyId !== null || entryBusyId !== null || cloneBusy;
+
   const selectBook = useCallback((id: string) => {
+    if (actionLockRef.current) return;
     setActiveBookId((prev) => (prev === id ? prev : id));
   }, []);
 
@@ -1622,6 +1631,7 @@ export default function WorldbookPage() {
                     key={book.id}
                     book={book}
                     active={book.id === activeBookId}
+                    disabled={actionBusy !== null || assignBusyId !== null || entryBusyId !== null || cloneBusy}
                     onSelect={selectBook}
                   />
                 ))}
