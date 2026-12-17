@@ -654,3 +654,12 @@
 @media (max-height: 760px) {
   .ngd .ngd-set-persona-col { position: static; }
 }
+.ngd-set-fixedmodel { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border: 1px solid var(--n-gold-line); border-radius: 10px; background: var(--n-gold-soft); }
+.ngd-set-fixedmodel strong { font-size: calc(11.5px * var(--ui-scale)); font-weight: 500; color: var(--n-ink); }
+.ngd-set-bakedlora { display: flex; flex-direction: column; gap: 8px; }
+.ngd-set-bakedlora-row { padding: 10px 12px; border: 1px solid var(--n-line); border-radius: 11px; background: rgba(255, 255, 255, 0.02); }
+.ngd-set-bakedlora-name { display: flex; align-items: center; gap: 7px; }
+.ngd-set-bakedlora-name strong { font-size: calc(11.5px * var(--ui-scale)); font-weight: 500; color: var(--n-text); }
+.ngd-set-bakedlora-row p { margin-top: 4px; font-size: calc(11px * var(--ui-scale)); color: var(--n-muted); }
+.ngd-set-bakedlora-row > span { display: block; margin-top: 2px; font-family: var(--n-mono); font-size: calc(8.5px * var(--ui-scale)); line-height: 1.5; color: var(--n-faint); }
+.ngd-set-readonly { display: flex; align-items: center; height: 34px; padding: 0 11px; border: 1px dashed var(--n-line); border-radius: 9px; font-family: var(--n-mono); font-size: calc(10px * var(--ui-scale)); color: var(--n-muted); }

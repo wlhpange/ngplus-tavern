@@ -1,5 +1,34 @@
 # 更新日志
 
+## 配图模块增补 — 2026-12-18 · 单模型 + NSFW LoRA + 暗面场景图
+
+### 单一本地模型（取代两个占位模型）
+
+- 只保留 **FLUX.2 klein 4B · Q4**（`mflux-community/flux2-klein-4b-mflux-q4`，4.62GB，4 步，`--base-model flux2-klein-4b`，预量化不再传 `-q`）；移除 FLUX.2 klein 4B bf16 / Z-Image turbo 两个占位选项及设置页模型下拉、手动 LoRA/量化表单。
+- 内置 **NSFW LoRA**：Party Time – Female Nudity · Klein 4B v2.1（CivitAI 3373883，353MB，0.65）——只在 R18 开启 / 暗面场景图时挂载；**Anatomy Fixer**：Klein Anatomy / Quality Fixer · 4B（CivitAI 2617474，11MB，2.0）——普通与成人场景都挂。
+- 模型/LoRA 放 `~/Library/Application Support/NgPlusGuild/models/`（不进 Git）；新增 `scripts/setup-image-models.sh`（下载 + SHA-256 校验）。
+- 生成参数加 `--low-ram`（16GB）；子进程清 `NO_PROXY/no_proxy`，修本机 NO_PROXY 含 `[::1]` 导致 mflux `InvalidURL` 的问题。
+- `getImageConfig` 强制归一：`model=flux2-klein-4b`、内置 LoRA 路径与 0.65；旧 DB 占位值/旧 LoRA 不再生效（仅 `IMAGE_LORA_PATH / IMAGE_LORA_SCALE` 调试覆盖）。
+
+### 暗面场景图（独立功能）
+
+- 聊天右栏 hero 下新增 **明面 / 暗面** 分段开关（暗面需 R18 开启 + 会长有 `avatar_alt`，否则禁用并提示原因）；同一页刷新保留，页内切换即时生效。
+- 暗面时右栏新增「暗面时刻 · SIDE B」卡片：该会长总张数、最近 4 张缩略图、「查看全部 N 张」、**生成当前暗面场景**按钮（loading / 轮询 / 错误提示）。
+- **严格按当前一幕**：最新消息必须是会长回复（否则拒绝）；文字模型把最新回复提炼为 ≤140 字的一帧画面描述（R18 如实、不审查；不写固定外貌以免压过参考图；失败回退原文）；最终 prompt 追加 same-character 身份句。
+- **以明面肖像为参考**：`master.avatar` 作为 `--image-paths`（无明面才退暗面）；`generateImage(adult=true)` 走 flux2 edit + 两枚 LoRA。
+- **生成一张存一张**：独立 `masterDarkImages` 表（DDL 自动为老库建表）+ `data/dark-scenes/`（新资产 kind `dark`，1280 长边 WebP）；每点一次新 UUID / 新记录，不覆盖；按会长**跨会话**聚合并倒序显示。
+- 新 API `GET/POST /api/chat/dark-scenes`（GET 返回 images + job；POST R18 未开 403、场景不合法 400）；同会长 queued/running 幂等；与消息情景图共用 mflux 串行链，但路由/任务/表/文件目录完全独立。
+- 新相册弹层：网格 → 大图 + 当时的场景描述 + 时间（第 N 次）；空态/加载/错误文案齐全。
+
+### 文档 / 测试 / 构建
+
+- 新增 [docs/IMAGE-MODULE.md](./docs/IMAGE-MODULE.md)、截图 `15-dark-rail.jpg` / `16-dark-gallery.jpg`，更新 `13-settings-image.jpg`；README / DESKTOP-APP 同步。
+- 单测：更新 image 旧断言到单模型/条件 LoRA；新增 `tests/server/darkScenes.test.ts` → **49 文件 / 501 条全过**，`tsc --noEmit` 0 错。
+- 安装版 E2E：两次真实暗面生成 **111s / 114s**；2 张 ID/文件名唯一；明暗切换、大图/描述、设置页、1180×760 无溢出、console 零 error。
+- 回归：重开 app 图库仍在；关 R18 开关禁用且回明面；设置保存后单模型/LoRA 不变；原有消息级「为这一幕配图」成功且不写暗面图库。
+- 真机验证 NSFW LoRA 生效（明确成人 prompt → 成年裸体、蓝发同人、解剖正常，峰值 5.70GB）；未将测试图放入仓库。
+- 重新构建并安装 `/Applications/二周目协会.app`（`2.0.0 / 2026121721`）；`dist` 同名副本按守卫清理。
+
 ## v2.0.0 — 2026-12-17 · Electron 桌面版
 
 桌面端整体更换引擎：**Electron 45 + 全新 React/CSS 桌面渲染层**（`/desktop`）。业务、提示词、SQLite 存档、全部 API 与旧版共用；macOS 桌面版安装包使用打包的 Node runtime + Next.js standalone 后端。本版在 `feat/electron-desktop` 分支。

@@ -96,7 +96,7 @@
 - Node.js **22+**
 - pnpm（`npm i -g pnpm`）或 npm
 - 一个 OpenAI 兼容的 API（DeepSeek / OpenCode Go / 你自己的服务）
-- 生图可选：本机 mflux（Apple Silicon），或自定义 OpenAI 兼容生图接口
+- 生图：内置单一本地模型 FLUX.2 klein 4B Q4 + NSFW LoRA（Apple Silicon / mflux，16GB 可跑），或自定义 OpenAI 兼容生图接口
 - macOS 桌面版构建：macOS 14+ / arm64（Electron 45 作为 devDependency 安装）
 
 ## 安装与启动（Web / PWA）
@@ -129,7 +129,7 @@ pnpm dev
 - **DeepSeek 官方 / OpenCode Go**：在 `.env.local` 里填对应 Key（见 `.env.example`）。
 - 填完点「测试连接」。
 
-生图在「设置 → 生图」：后端选「本地 mflux」或「自定义 API」，按需填地址 / 模型 / Key。**生图不需要开端口**，mflux 是本机命令。
+生图在「设置 → 配图与暗面」：后端选「本地 mflux」或「自定义 API」，按需填地址 / 模型 / Key。**生图不需要开端口**，mflux 是本机命令。
 
 ## 使用指南
 
@@ -151,17 +151,38 @@ pnpm dev
 
 **R18 开关**：桌面版在 设置 → 协会 → R18 内容；Web 版默认隐藏，在设置页连点标题区 5 下出现，旁边可以「收起」。
 
+开启 R18 后，聊天右栏的会长肖像下方会出现 **明面 / 暗面** 切换；切到暗面还能看到该会长的「暗面时刻」相册。
+
 ## 生图（可选）
 
-打开后，聊天里每条会长消息下会出现「给这一幕配图」，点一下后台生成，好了挂在消息下。关掉开关按钮就不出现。
+**本机只有一套配图模型（2026-12-18）**：FLUX.2 klein 4B · Q4（mflux 预量化，4 步）＋ 内置两枚 LoRA：
 
-- 本机 mflux：Apple Silicon；首次加载模型较慢，界面会显示已用秒数。
+- **NSFW LoRA**：Party Time – Female Nudity · Klein 4B v2.1，权重 0.65；**只在 R18 开启（或暗面场景图）时挂载**。
+- **Anatomy Fixer**：Klein Anatomy / Quality Fixer · 4B，权重 2.0；始终挂载，修肢体与细节。
+- 旧的两个占位模型已移除；设置页也去掉了模型下拉与手动 LoRA/LoRA 权重输入，不再需要配。
+- 模型放 `~/Library/Application Support/NgPlusGuild/models/`（4.62GB + LoRA）。换机 / 重装运行 `scripts/setup-image-models.sh` 即可下载并校验；**模型不进 Git**。
+
+### 情景配图（消息级）
+
+「设置 → 配图与暗面 → 开启情景配图」后，聊天里每条会长消息下出现「给这一幕配图」，点一下后台生成，好了挂在消息下；关掉开关按钮就不出现。
+
+- 本机 mflux：Apple Silicon；首次加载模型约 1–2 分钟，界面会显示已用秒数；`--low-ram` 适配 16GB 内存。
 - 自定义 API：请求 `{地址}/images/generations`，兼容 b64 和 url 返回。
-- 生图和文字模型会抢显存，别同时猛跑；分辨率调小更稳。
+- 生图和文字模型会抢内存，别同时猛跑；分辨率调小更稳。
+
+### 暗面场景图（独立功能）
+
+- 先开启 R18，并在「会长」里为该会长设好 **暗面肖像**；聊天右栏 hero 下方切到 **暗面**。
+- 右栏出现「暗面时刻 · SIDE B」：点「生成当前暗面场景」→ 文字模型把**当前最新一幕**改写成严格的一帧画面描述（R18 如实写、不审查；不写固定外貌，发色/脸以**明面肖像**为准）→ 本地 FLUX.2 klein 4B edit 以明面肖像为参考出图 → 永久保存进该会长的暗面相册。
+- **每点一次生成一张、只增不覆盖**；「查看全部 N 张」可看网格、大图与当时的场景描述，按会长跨会话聚合。
+- 它和消息级「给这一幕配图」完全独立：独立按钮、独立表、独立路由、文件在 `data/dark-scenes/`（消息情景图在 `data/scenes/`）。
+- 最新一条不是会长回复时会拒绝（先等这一轮回复落定）；R18 关闭时暗面开关禁用、API 拒绝。
+- 首次生成约 1–2 分钟（本机 M4 16GB 实测 111–114 秒）。详细选型/实测/限制见 [docs/IMAGE-MODULE.md](./docs/IMAGE-MODULE.md)。
 
 ## 数据与备份
 
-- **桌面版**：`~/Library/Application Support/NgPlusGuild/data/`（`ngplus.db` 与 `avatars/`、`scenes/`、`backgrounds/`），同级还有 `env.local`。备份整个目录；设置 →「数据与备份」可直接打开。
+- **桌面版**：`~/Library/Application Support/NgPlusGuild/data/`（`ngplus.db` 与 `avatars/`、`scenes/`、`dark-scenes/`、`backgrounds/`），同级还有 `env.local`。备份整个目录；设置 →「数据与备份」可直接打开。
+- 配图模型与 LoRA 在同级的 `NgPlusGuild/models/`（约 5GB，不在 `data/` 里）；备份后可在新机运行 `scripts/setup-image-models.sh` 重新下载。
 - **Web 版**：`data/` 目录，结构相同。
 
 新上传的头像 / 背景 / 配图会自动压到合适尺寸并转 WebP；老图可以跑一次
@@ -171,7 +192,8 @@ pnpm dev
 
 - **会长不说话**：模型没配好或 Key 没填，去「设置 → 模型与渠道」测试连接。
 - **测试连接超时 / 显存不足**：本地模型可能还在加载，或和生图抢显存；稍等、调小上下文/分辨率再试。
-- **生图没反应**：mflux 首次加载慢，等一两分钟；别重复点，可以点「停止」。
+- **生图没反应**：先确认模型已就位（`scripts/setup-image-models.sh`；在 `~/Library/Application Support/NgPlusGuild/models/`）；mflux 首次加载慢，等一两分钟；别重复点，可以点「停止」。
+- **暗面按钮是灰的**：需要先在「设置 → 协会」开启 R18，并在「会长 → 肖像」给该会长上传暗面肖像。
 - **R18 开关找不到**：桌面版在 设置 → 协会 → R18 内容；Web 版在设置页连点标题区 5 下。
 - **换机/换环境**：桌面版复制 `~/Library/Application Support/NgPlusGuild/`（至少 `data/` 与 `env.local`）；Web 版 `pnpm install && pnpm db:migrate`，把 `data/` 带过去即可。
 

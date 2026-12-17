@@ -192,6 +192,7 @@ export async function POST(req: NextRequest) {
     try {
       const bytes = await generateImage(cfg, {
         prompt,
+        adult: getRpSettings(db).enabled,
         signal,
       });
       const filename = await saveScene(randomUUID(), bytes);

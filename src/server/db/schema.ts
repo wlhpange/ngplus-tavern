@@ -188,6 +188,25 @@ export const masterAffinity = sqliteTable("master_affinity", {
   updatedAt: integer("updated_at").notNull(),
 });
 
+/**
+ * 暗面场景图（独立于消息情景配图）：每点击一次「生成当前暗面」落一条，永不覆盖。
+ * 图库按会长聚合（跨会话），所以「这张卡所有暗面时刻」都能回看。
+ */
+export const masterDarkImages = sqliteTable("master_dark_images", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  masterId: text("master_id").notNull(),
+  /** 生成时所在会话（用于回溯/显示，不限制图库归属） */
+  sessionId: text("session_id"),
+  /** 提炼场景时依据的那条会长消息 */
+  sourceMessageId: text("source_message_id"),
+  /** 存于 data/dark-scenes/ 的图片文件名 */
+  filename: text("filename").notNull(),
+  /** 这一刻的画面描述（LLM 提炼、严格对应当前场景） */
+  prompt: text("prompt").notNull(),
+  createdAt: integer("created_at").notNull(),
+});
+
 export const titles = sqliteTable("titles", {
   id: text("id").primaryKey(),
   userId: text("user_id").notNull(),

@@ -7,6 +7,7 @@ import { getImageConfig } from "@/server/image/config";
 import { buildScenePrompt, generateImage, ImageBackendError } from "@/server/image/mflux";
 import { assetUrl, saveScene, sceneFilename } from "@/server/assets";
 import { getSceneJob, startSceneJob, cancelSceneJob } from "@/server/image/jobs";
+import { getRpSettings } from "@/server/rp";
 
 export const dynamic = "force-dynamic";
 
@@ -45,6 +46,7 @@ export async function POST(req: NextRequest) {
     try {
       const bytes = await generateImage(cfg, {
         prompt,
+        adult: getRpSettings(db).enabled,
         signal: AbortSignal.timeout(30 * 60 * 1000),
       });
       const filename = await saveScene(randomUUID(), bytes);

@@ -46,6 +46,13 @@ const controllers = new Map<string, AbortController>();
 /** 串行链：保证同一时间只有一个 mflux 在跑 */
 let chain: Promise<unknown> = Promise.resolve();
 
+/** 将任意生图工作排进同一条串行链（暗面场景图与消息情景图共用，避免两个 mflux 抢 16GB 内存）。 */
+export function enqueueImageWork<T>(work: () => Promise<T>): Promise<T> {
+  const run = chain.then(work, work);
+  chain = run.catch(() => undefined);
+  return run;
+}
+
 /** 任务状态镜像到数据库，刷新 / dev 模块重编译 / 进程重启后仍能恢复 */
 function mirrorKey(messageId: string): string {
   return inflightKey("scene", messageId);
@@ -299,6 +306,7 @@ async function runSceneWork(
 ): Promise<void> {
   const cfg = getImageConfig(db);
   const context = buildSceneContext(db, userId, message);
+  const adult = getRpSettings(db).enabled;
   // 只用当前这一条回复提炼（一条回复可能含多个场景，交给提炼层挑主场景）
   const scene =
     prompt?.trim() ||
@@ -308,7 +316,7 @@ async function runSceneWork(
       undefined,
       undefined,
       context,
-      getRpSettings(db).enabled,
+      adult,
     ));
   const fullPrompt = buildScenePrompt(cfg.style, scene);
   const referencePaths = sessionBackgroundPaths(db, userId, message);
@@ -317,6 +325,7 @@ async function runSceneWork(
   const bytes = await generateImage(cfg, {
     prompt: fullPrompt,
     referencePaths,
+    adult,
     signal: AbortSignal.any([signal, AbortSignal.timeout(30 * 60 * 1000)]),
   });
 
@@ -327,7 +336,7 @@ async function runSceneWork(
 type RouteDb = Db;
 
 /** 人物外形 / 衣着 / 风格：会长卡描述 + 命中当前消息关键词的世界书条目 */
-function buildSceneContext(
+export function buildSceneContext(
   db: RouteDb,
   userId: string,
   msg: { masterId: string | null; content: string },

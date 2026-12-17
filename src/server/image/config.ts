@@ -1,4 +1,7 @@
 import { eq } from "drizzle-orm";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { Db } from "../db";
 import { appSettings } from "../db/schema";
 
@@ -6,7 +9,8 @@ import { appSettings } from "../db/schema";
  * 本地生图（情景配图）设置。
  *
  * 后端：mflux（MLX 原生，Apple Silicon），命令行调用，无常驻服务。
- * 默认模型 FLUX.2 klein 4B；默认 4-bit 量化（16GB 内存更稳）。
+ * 单一内置模型 FLUX.2 klein 4B（mflux-community Q4 预量化，4.62GB）；
+ * 内置 NSFW LoRA（R18 开启时挂）与 Anatomy Fixer（始终挂）。
  *
  * 下载走国内 HF 镜像（HF_ENDPOINT），避免消耗 VPN 流量；可在设置里改。
  */
@@ -71,10 +75,61 @@ export const DEFAULT_IMAGE_STYLE =
 /** 默认 HF 国内镜像：mflux 下载模型时走这里，不消耗 VPN 流量 */
 export const DEFAULT_HF_ENDPOINT = "https://hf-mirror.com";
 
+/** 唯一内置生图模型：FLUX.2 klein 4B（Q4 预量化 mflux 版本）。 */
+export const SINGLE_IMAGE_MODEL_ID = "flux2-klein-4b";
+/** 本地模型/ LoRA 目录名（默认在 Application Support/NgPlusGuild/models）。 */
+export const LOCAL_MODEL_DIRNAME = "flux2-klein-4b-q4";
+/** 内置 NSFW LoRA（CivitAI: Party Time - Female Nudity, Klein 4B v2.1） */
+export const NSFW_LORA_FILENAME = "party_time_nudity_4b.safetensors";
+/** 辅助解剖/质量修复 LoRA（CivitAI: Klein Anatomy / Quality Fixer, 4B） */
+export const ANATOMY_LORA_FILENAME = "klein_anatomy_fixer_4b.safetensors";
+export const NSFW_LORA_SCALE = 0.65;
+export const ANATOMY_LORA_SCALE = 2.0;
+
+/**
+ * 本地模型资产目录：
+ *   NGPLUS_IMAGE_MODELS_DIR 显式覆盖 → 当前 support 目录 → 真实 App Support → 项目 models/。
+ * QA 用临时 NGPLUS_APP_SUPPORT 时会自动回落到真实 App Support 的已下载模型，不必重复下 4.6GB。
+ */
+export function imageModelsDir(): string {
+  const explicit = process.env.NGPLUS_IMAGE_MODELS_DIR?.trim();
+  if (explicit) return explicit;
+  const homeDir = path.join(os.homedir(), "Library", "Application Support", "NgPlusGuild", "models");
+  const candidates = [
+    process.env.NGPLUS_APP_SUPPORT ? path.join(process.env.NGPLUS_APP_SUPPORT, "models") : "",
+    homeDir,
+    path.join(process.cwd(), "models"),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try { if (fs.existsSync(candidate)) return candidate; } catch { /* ignore */ }
+  }
+  return homeDir;
+}
+
+/** 内置 NSFW LoRA 路径（可用 IMAGE_LORA_PATH 覆盖，方便脚本/测试）。 */
+export function nsfwLoraPath(): string {
+  const override = process.env.IMAGE_LORA_PATH?.trim();
+  if (override) return override;
+  return path.join(imageModelsDir(), "loras", NSFW_LORA_FILENAME);
+}
+
+export function anatomyLoraPath(): string {
+  return path.join(imageModelsDir(), "loras", ANATOMY_LORA_FILENAME);
+}
+
+/** 若本地已放好预量化模型目录则返回绝对路径；否则返回 null（改用 HF 仓库 id 下载/缓存）。 */
+export function localFluxModelDir(): string | null {
+  const dir = path.join(imageModelsDir(), LOCAL_MODEL_DIRNAME);
+  try {
+    if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) return dir;
+  } catch { /* ignore */ }
+  return null;
+}
+
 export const DEFAULT_IMAGE_CONFIG: ImageConfig = {
   enabled: false,
   backend: "mflux",
-  model: "flux2-klein-4b",
+  model: SINGLE_IMAGE_MODEL_ID,
   quantize: 4,
   mfluxBin: "",
   hfEndpoint: DEFAULT_HF_ENDPOINT,
@@ -83,8 +138,8 @@ export const DEFAULT_IMAGE_CONFIG: ImageConfig = {
   height: 1216,
   style: DEFAULT_IMAGE_STYLE,
   loraPath: "",
-  loraScale: 0.8,
-  loraModel: "",
+  loraScale: NSFW_LORA_SCALE,
+  loraModel: SINGLE_IMAGE_MODEL_ID,
   loraTrigger: "",
   apiBaseUrl: "",
   apiKey: "",
@@ -142,10 +197,12 @@ function pick(m: Map<string, string>, key: string, envName: string): string {
 
 export function getImageConfig(db: Db): ImageConfig {
   const m = readMap(db);
+  // 单一内置模型（旧的占位模型值一律归一到 FLUX.2 klein 4B）。
+  const nsfwLora = nsfwLoraPath();
   return {
     enabled: m.has(KEY.enabled) ? m.get(KEY.enabled) === "1" : process.env.IMAGE_ENABLED === "1",
     backend: pick(m, KEY.backend, "IMAGE_BACKEND") === "api" ? "api" : "mflux",
-    model: m.get(KEY.model)?.trim() || process.env.IMAGE_MODEL?.trim() || DEFAULT_IMAGE_CONFIG.model,
+    model: SINGLE_IMAGE_MODEL_ID,
     quantize: toQuantize(m.get(KEY.quantize)),
     mfluxBin: m.get(KEY.mfluxBin) ?? "",
     hfEndpoint: m.get(KEY.hfEndpoint)?.trim() ?? DEFAULT_HF_ENDPOINT,
@@ -153,10 +210,11 @@ export function getImageConfig(db: Db): ImageConfig {
     width: toInt(m.get(KEY.width), DEFAULT_IMAGE_CONFIG.width, 256, 1536),
     height: toInt(m.get(KEY.height), DEFAULT_IMAGE_CONFIG.height, 256, 1536),
     style: m.get(KEY.style) ?? DEFAULT_IMAGE_CONFIG.style,
-    loraPath: pick(m, KEY.loraPath, "IMAGE_LORA_PATH").trim(),
-    loraScale: toFloat(pick(m, KEY.loraScale, "IMAGE_LORA_SCALE"), DEFAULT_IMAGE_CONFIG.loraScale, 0, 2),
-    loraModel: pick(m, KEY.loraModel, "IMAGE_LORA_MODEL").trim(),
-    loraTrigger: pick(m, KEY.loraTrigger, "IMAGE_LORA_TRIGGER").trim(),
+    // 内置 NSFW LoRA / 单模型：面板旧值不再参与（旧占位机型设置自动失效）。
+    loraPath: nsfwLora,
+    loraScale: toFloat(process.env.IMAGE_LORA_SCALE, DEFAULT_IMAGE_CONFIG.loraScale, 0, 2),
+    loraModel: SINGLE_IMAGE_MODEL_ID,
+    loraTrigger: process.env.IMAGE_LORA_TRIGGER?.trim() ?? "",
     apiBaseUrl: pick(m, KEY.apiBaseUrl, "IMAGE_API_BASE_URL").trim(),
     apiKey: pick(m, KEY.apiKey, "IMAGE_API_KEY").trim(),
     apiModel: pick(m, KEY.apiModel, "IMAGE_API_MODEL").trim(),

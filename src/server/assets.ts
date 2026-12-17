@@ -17,12 +17,14 @@ import sharp from "sharp";
  * 文件名为随机 UUID（天然可作为长缓存键），DB 只存文件名。
  */
 
-export type AssetKind = "avatar" | "background" | "scene";
+export type AssetKind = "avatar" | "background" | "scene" | "dark";
 
 const DIR_BY_KIND: Record<AssetKind, string> = {
   avatar: "avatars",
   background: "backgrounds",
   scene: "scenes",
+  /** 暗面场景图（独立于消息情景图；按会长聚合图库） */
+  dark: "dark-scenes",
 };
 
 const EXT_MIME: Record<string, string> = {
@@ -72,6 +74,7 @@ const MAX_EDGE: Record<AssetKind, number> = {
   avatar: 512,
   background: 1920,
   scene: 1280,
+  dark: 1280,
 };
 const WEBP_QUALITY = 82;
 

@@ -65,13 +65,13 @@ describe("本地生图设置（mflux）", () => {
     expect(getImageConfig(db).quantize).toBe(4);
   });
 
-  it("生图开关/模型支持环境变量兜底（启动器预设），面板保存过则以面板为准", () => {
+  it("生图开关支持环境变量兜底；模型始终归一为唯一内置 FLUX.2 klein 4B", () => {
     process.env.IMAGE_ENABLED = "1";
     process.env.IMAGE_MODEL = "z-image-turbo";
     try {
       const cfg = getImageConfig(db);
       expect(cfg.enabled).toBe(true);
-      expect(cfg.model).toBe("z-image-turbo");
+      expect(cfg.model).toBe("flux2-klein-4b");
       setImageSettings(db, { enabled: false, model: "flux2-klein-4b" });
       const cfg2 = getImageConfig(db);
       expect(cfg2.enabled).toBe(false);
@@ -82,27 +82,26 @@ describe("本地生图设置（mflux）", () => {
     }
   });
 
-  it("LoRA 环境变量兜底：面板没设时生效；面板设过则以面板为准", () => {
+  it("内置 NSFW LoRA 是唯一默认；IMAGE_LORA_PATH / SCALE 可覆盖，面板旧值不再生效", () => {
+    delete process.env.IMAGE_LORA_PATH;
+    delete process.env.IMAGE_LORA_SCALE;
+    const base = getImageConfig(db);
+    expect(base.loraPath.endsWith("party_time_nudity_4b.safetensors")).toBe(true);
+    expect(base.loraModel).toBe("flux2-klein-4b");
+    expect(base.loraScale).toBeCloseTo(0.65);
+
     process.env.IMAGE_LORA_PATH = "/tmp/env-lora.safetensors";
-    process.env.IMAGE_LORA_MODEL = "z-image-turbo";
-    process.env.IMAGE_LORA_TRIGGER = "envtrigger";
     process.env.IMAGE_LORA_SCALE = "1.1";
     try {
-      let cfg = getImageConfig(db);
+      const cfg = getImageConfig(db);
       expect(cfg.loraPath).toBe("/tmp/env-lora.safetensors");
-      expect(cfg.loraModel).toBe("z-image-turbo");
-      expect(cfg.loraTrigger).toBe("envtrigger");
       expect(cfg.loraScale).toBeCloseTo(1.1);
-
-      // 面板设过（即使存空串）→ 环境变量不再覆盖
-      setImageSettings(db, { loraPath: "/db/lora.safetensors" });
-      expect(getImageConfig(db).loraPath).toBe("/db/lora.safetensors");
-      setImageSettings(db, { loraPath: "" });
-      expect(getImageConfig(db).loraPath).toBe("");
+      // 旧面板保存的 LoRA 字段（占位模型时期）不再参与
+      setImageSettings(db, { loraPath: "/db/lora.safetensors", loraScale: 0.9 });
+      expect(getImageConfig(db).loraPath).toBe("/tmp/env-lora.safetensors");
+      expect(getImageConfig(db).loraScale).toBeCloseTo(1.1);
     } finally {
       delete process.env.IMAGE_LORA_PATH;
-      delete process.env.IMAGE_LORA_MODEL;
-      delete process.env.IMAGE_LORA_TRIGGER;
       delete process.env.IMAGE_LORA_SCALE;
     }
   });
@@ -123,23 +122,46 @@ describe("情景图提示词", () => {
 describe("mflux 命令行拼装", () => {
   const cfg = { model: "flux2-klein-4b", steps: 4, width: 832, height: 1216, quantize: 4 as const };
 
-  it("包含模型/提示词/尺寸/步数/种子/输出与量化，且不带负面词", () => {
+  it("单一预量化模型：仓库 + base-model、不传 -q、无负面词", () => {
     const args = buildMfluxArgs(cfg, "cinematic, room", "/tmp/out.png", 12345);
     const val = (flag: string) => args[args.indexOf(flag) + 1];
-    expect(val("--model")).toBe("flux2-klein-4b");
+    expect(val("--model")).toBe("mflux-community/flux2-klein-4b-mflux-q4");
+    expect(val("--base-model")).toBe("flux2-klein-4b");
     expect(val("--prompt")).toBe("cinematic, room");
     expect(val("--width")).toBe("832");
     expect(val("--height")).toBe("1216");
     expect(val("--steps")).toBe("4");
     expect(val("--seed")).toBe("12345");
     expect(val("--output")).toBe("/tmp/out.png");
-    expect(val("-q")).toBe("4");
+    // 预量化仓库自带量化，绝不能再传 -q（会二次量化 / 冲突）
+    expect(args).not.toContain("-q");
     expect(args).not.toContain("--negative-prompt");
   });
 
-  it("quantize=0 时不传 -q", () => {
-    const args = buildMfluxArgs({ ...cfg, quantize: 0 }, "x", "/tmp/o.png", 1);
+  it("预量化模型即使 quantize=8 也不传 -q；可通过 options.model 指定本地目录", () => {
+    const args = buildMfluxArgs({ ...cfg, quantize: 8 }, "x", "/tmp/o.png", 1, [], {
+      model: "/abs/models/flux2-klein-4b-q4",
+    });
+    expect(args[args.indexOf("--model") + 1]).toBe("/abs/models/flux2-klein-4b-q4");
     expect(args).not.toContain("-q");
+  });
+
+  it("NSFW LoRA 只在 adult 时挂；Anatomy Fixer 是单独的辅助 LoRA", () => {
+    const withLora = { ...cfg, loraPath: "/x/party.safetensors", loraScale: 0.65 };
+    expect(buildMfluxArgs(withLora, "x", "/tmp/o.png", 1)).not.toContain("--lora");
+
+    const adult = buildMfluxArgs(withLora, "x", "/tmp/o.png", 1, [], { adult: true });
+    expect(adult).toContain("--lora");
+    expect(adult[adult.indexOf("--lora") + 1]).toBe("/x/party.safetensors");
+    expect(adult[adult.indexOf("--lora") + 2]).toBe("0.65");
+
+    const both = buildMfluxArgs(withLora, "x", "/tmp/o.png", 1, [], {
+      adult: true,
+      anatomyLoraPath: "/x/anatomy.safetensors",
+    });
+    expect(both.filter((a) => a === "--lora").length).toBe(2);
+    const ai = both.indexOf("/x/anatomy.safetensors");
+    expect(both[ai + 1]).toBe("2");
   });
 
   it("带参考图时追加 --image-paths", () => {

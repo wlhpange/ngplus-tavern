@@ -4,6 +4,8 @@ import fs from "node:fs";
 const PORT = Number(process.env.MOCK_LLM_PORT || 39321);
 const LOG = "/tmp/ngd-mock-llm.log";
 const REPLY = "夜风把窗纱吹起一角。\n她抬眼看你，把声音放轻：\n「路上的灯，我替你留着。慢慢说，今晚不赶时间。」";
+// 暗面场景图的分镜提炼请求：只回一帧纯画面描述（无台词、无引号），方便 E2E 出干净成图。
+const DARK_SCENE_REPLY = "薇拉倚在窗边回眸望向你，夜风掀起窗纱，暖黄灯光映着她的侧脸，指尖停在调暗的灯芯旁，室内夜色温柔。";
 function log(obj) { try { fs.appendFileSync(LOG, JSON.stringify(obj) + "\n"); } catch {} }
 
 const server = http.createServer((req, res) => {
@@ -25,11 +27,13 @@ const server = http.createServer((req, res) => {
     log({ url: req.url, stream: parsed.stream, model: parsed.model, messages: (parsed.messages || []).length, tools: (parsed.tools || []).length, last: (parsed.messages || []).slice(-1)[0]?.content?.toString().slice(0, 80) });
     const id = "chatcmpl-mock-" + Date.now();
     const created = Math.floor(Date.now() / 1000);
+    const promptBlob = (parsed.messages || []).map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""))).join("\n");
+    const replyText = promptBlob.includes("暗面场景图") ? DARK_SCENE_REPLY : REPLY;
     if (parsed.stream) {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
       const send = (obj) => res.write("data: " + JSON.stringify(obj) + "\n\n");
       send({ id, object: "chat.completion.chunk", created, model: parsed.model || "mock-model", choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] });
-      const pieces = [REPLY.slice(0, 10), REPLY.slice(10, 28), REPLY.slice(28, 48), REPLY.slice(48)];
+      const pieces = [replyText.slice(0, 10), replyText.slice(10, 28), replyText.slice(28, 48), replyText.slice(48)];
       let i = 0;
       const timer = setInterval(() => {
         if (i < pieces.length) {
@@ -44,7 +48,7 @@ const server = http.createServer((req, res) => {
       }, 150);
     } else {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ id, object: "chat.completion", created, model: parsed.model || "mock-model", choices: [{ index: 0, message: { role: "assistant", content: REPLY }, finish_reason: "stop" }], usage: { prompt_tokens: 42, completion_tokens: 30, total_tokens: 72 } }));
+      res.end(JSON.stringify({ id, object: "chat.completion", created, model: parsed.model || "mock-model", choices: [{ index: 0, message: { role: "assistant", content: replyText }, finish_reason: "stop" }], usage: { prompt_tokens: 42, completion_tokens: 30, total_tokens: 72 } }));
     }
   });
 });

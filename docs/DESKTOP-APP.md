@@ -75,15 +75,21 @@
 ## 界面与功能
 
 - **推门**：星空 / 金线拱门的第一屏，进入后新档走「择主」，已有存档直接进主厅。
-- **主厅 · 任务 / 酒馆**：同一页双模式。任务模式接委托与结算，酒馆模式按会话保留开场白、背景与对白；SSE 流式回复；可删消息、为单条消息配图并轮询结果、换开场白、编辑开场白；右栏是会长肖像、冒险者数据、最近委托 / 对话卷宗。
-- **会长与夜航肖像**：常服 `avatar`、暗面 `avatar_alt`，无图时用金线星象牌兜底；暗面仅在 R18 内容开启时显示；可上传、移除、从数据目录找回头像；开场白编辑、新建/导入/删除会长、onboarding 择主都在这一页。
+- **主厅 · 任务 / 酒馆**：同一页双模式。任务模式接委托与结算，酒馆模式按会话保留开场白、背景与对白；SSE 流式回复；可删消息、为单条消息配图并轮询结果、换开场白、编辑开场白；右栏是会长肖像、冒险者数据、最近委托 / 对话卷宗。**暗面**模式下右栏还有独立的「暗面时刻」相册：以明面肖像为参考、严格按当前一幕生成，每点一次存一张。
+- **会长与夜航肖像**：常服 `avatar`、暗面 `avatar_alt`，无图时用金线星象牌兜底；聊天右栏 hero 下方可 **明面 / 暗面** 自由切换（暗面需 R18 开启且有 `avatar_alt`）；可上传、移除、从数据目录找回头像；开场白编辑、新建/导入/删除会长、onboarding 择主都在这一页。
 - **委托告示板**：任务档案、筛选、详情、完成/部分完成、接取/放弃、取消与结算；新建委托；历史归档筛选。
 - **冒险者档案**：段位徽章、等级与经验、六维星图与属性条、称号、图鉴、每周讨伐、金币账本、导出 CSV / Markdown。
 - **协会商店**：金币、商品列表、解锁/购买确认；**技能星图**：技能节点、购买、条件分支。
 - **世界书**：词条增删改、分类/启用、排序、搜索；**记忆书**：生理/情感/事实/关系等记忆、编辑/删除、按会话筛选。
 - **聊天记录**：搜索（防抖）、筛选、日期跳转、时间线、结算详情与旧档案。
-- **协会设置**：协会（界面字号、R18、聊天模式会长、冒险者卡、音效）；模型与渠道（3 个渠道、Key、测试连接）；情景配图（17 个字段、测试生图）；数据与备份（路径打开、备份清单）。字号在 100%–140% 之间实时生效（默认 118%，`⌘ = / − / 0`），仅缩放文字。
+- **协会设置**：协会（界面字号、R18、聊天模式会长、冒险者卡、音效）；模型与渠道（3 个渠道、Key、测试连接）；**配图与暗面**（单一内置模型 + 内置 NSFW/Anatomy LoRA 只读信息，后端/分辨率/画风/步数/测试生图）；数据与备份（路径打开、备份清单）。字号在 100%–140% 之间实时生效（默认 118%，`⌘ = / − / 0`），仅缩放文字。
 - **全局**：⌘K 命令面板、Toast、确认 / 输入弹层、灯箱、结算 / 晋段仪式、错误页；所有文案中文。
+
+### 配图模块增补（2026-12-18）
+
+- **单一本地模型**：FLUX.2 klein 4B · Q4（mflux 预量化，4.62GB）+ 内置 NSFW LoRA（Party Time – Female Nudity v2.1，0.65，仅 R18 时挂）+ Anatomy Fixer（2.0，始终挂）；旧占位双模型与手动 LoRA/量化表单已移除。模型在 `Application Support/NgPlusGuild/models/`，换机跑 `scripts/setup-image-models.sh`。
+- **暗面场景图**：独立于消息级「给这一幕配图」——独立按钮/路由/表/资产目录；当前最新一幕必须是会长回复，文字模型提炼成严格的一帧描述（R18 如实、不写固定外貌），明面肖像为参考图，生成一张存一张并按会长跨会话聚合；相册可看网格、大图、当时的场景描述。
+- 选型依据、LoRA 来源与 SHA-256、Prompt 策略、API/data schema、实测性能、E2E 与已知限制详见 **[IMAGE-MODULE.md](./IMAGE-MODULE.md)**。
 
 ## 设计系统 · 夜航会馆
 
@@ -117,14 +123,17 @@ scripts/build-electron.sh --install
 
 - 单用户、本机运行；后端只监听 `127.0.0.1`；应用没有登录，**不要**把服务暴露公网。
 - 不携带任何真实 API Key；Key 只在 `env.local`（0600）或本机数据库中。**写进项目根 `.env.local` 的 Key 不会自动被桌面版读取**——桌面版用 `Application Support` 里的 `env.local`，设置页「模型与渠道」可填。
+- 配图模型与两枚 LoRA 在 `Application Support/NgPlusGuild/models/`（约 5GB；不进 Git，也不在 `data/` 里）。暗面图片在 `data/dark-scenes/` + `master_dark_images` 表；备份带走 `data/`，模型用 `scripts/setup-image-models.sh` 重下。
 - 与 SwiftUI 版共用 `NgPlusGuild` 数据目录，所以旧存档自动继承；但**不要同时运行两个版本**（构建脚本会替换旧 app；数据路径一致）。
 - 首次启动不碰已有 `data/`；QA 一律用临时 `NGPLUS_DATA_DIR`。
 
 ## 验证与手感
 
-最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121721)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：48 个文件 / 488 条通过；`pnpm exec tsc --noEmit`：0 错。
+最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121721)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：49 个文件 / 501 条通过；`pnpm exec tsc --noEmit`：0 错。
 
 > 2026-12-17 晚另做了一轮 bug 巡检：3 份只读静态审查 + 安装版动态回归，修复了运行时缓存自包含、Electron 自动下载、退出等待/后端自动恢复、Home 流式与加载竞态、导出上限、记忆/世界书/委托竞态等。详见 [BUG-TEST.md](./BUG-TEST.md)。
+
+> 2026-12-18 配图模块增补：同一 tag 重新构建并安装。真实 mflux 暗面 E2E 两次生成 111s / 114s；重启图库、R18 关闭、设置保存、消息情景图回归均通过；见 [IMAGE-MODULE.md](./IMAGE-MODULE.md)。
 
 ### 安装版 Electron 真机（Playwright `_electron`，1440×900）
 
@@ -157,13 +166,16 @@ scripts/build-electron.sh --install
 - `scripts/qa-final-realdata.mjs`：真实数据副本冒烟
 - `scripts/qa-packaged-onboarding.mjs`：全新档 onboarding（choose / skip）
 - `scripts/qa-final-docs-shots.mjs`：文档截图
+- `scripts/qa-dark-scene-e2e.mjs`：暗面场景图端到端（两次真实 mflux 生成、图库/大图、明暗切换、设置页、1180×760）
+- `scripts/qa-dark-scene-regression.mjs`：重启图库、R18 关闭门禁、设置保存、消息级情景图回归
+- `scripts/setup-image-models.sh`：下载 FLUX.2 klein 4B Q4 + 两枚 LoRA 到 App Support 并校验 SHA-256
 - `scripts/qa-all-pages.mjs`：Chrome 1440×900（可带 `NGD_SCALE=1.4`）
 - `scripts/qa-character.mjs`、`qa-shop-skills.mjs`、`qa-masters-*.mjs`、`qa-records.mjs`：页面级回归（子任务产出）
 - `scripts/mock-openai-server.mjs`：本地 mock LLM（39321）
 
 ## 截图
 
-全 16 张 1440×900 @2x 截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)：
+全 18 张截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)（配图模块三张为 1600px 宽，其余 1440×900 @2x）：
 
 | | |
 |---|---|
@@ -174,7 +186,8 @@ scripts/build-electron.sh --install
 | [07-worldbook](./screenshots/desktop/07-worldbook.jpg) · [08-memory](./screenshots/desktop/08-memory.jpg) | 世界书 / 记忆书 |
 | [09-records](./screenshots/desktop/09-records.jpg) · [10-masters](./screenshots/desktop/10-masters.jpg) | 聊天记录 / 会长们与夜航肖像 |
 | [11-settings-general](./screenshots/desktop/11-settings-general.jpg) · [12-settings-model](./screenshots/desktop/12-settings-model.jpg) | 设置 · 协会 / 模型 |
-| [13-settings-image](./screenshots/desktop/13-settings-image.jpg) · [14-settings-data](./screenshots/desktop/14-settings-data.jpg) | 设置 · 配图 / 数据 |
+| [13-settings-image](./screenshots/desktop/13-settings-image.jpg) · [14-settings-data](./screenshots/desktop/14-settings-data.jpg) | 设置 · 配图与暗面（2026-12-18 更新）/ 数据 |
+| [15-dark-rail](./screenshots/desktop/15-dark-rail.jpg) · [16-dark-gallery](./screenshots/desktop/16-dark-gallery.jpg) | 暗面右栏 · 明暗切换 / 暗面时刻相册 |
 
 ## 清理与归档
 

@@ -85,6 +85,32 @@ export interface MasterBrief {
   name: string;
 }
 
+/** 暗面场景图（独立于消息情景配图）：按会长聚合的图库条目。 */
+export interface DarkSceneImage {
+  id: string;
+  masterId: string;
+  sessionId: string | null;
+  sourceMessageId?: string | null;
+  filename: string;
+  prompt: string;
+  createdAt: number;
+  url: string;
+}
+
+export type DarkSceneJobStatus = "queued" | "running" | "done" | "error";
+
+export interface DarkSceneJob {
+  id: string;
+  masterId: string;
+  sessionId: string;
+  sourceMessageId: string;
+  status: DarkSceneJobStatus;
+  startedAt: number;
+  finishedAt?: number;
+  error?: string;
+  imageId?: string;
+}
+
 export interface ImageConfig {
   enabled: boolean;
   backend: string;

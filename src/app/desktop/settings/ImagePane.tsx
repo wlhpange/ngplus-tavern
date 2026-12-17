@@ -34,7 +34,6 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
   const [image, setImage] = useState<ImageConfig>(initial.image);
   const [imageModels, setImageModels] = useState(initial.imageModels ?? []);
   const [stepsText, setStepsText] = useState(String(initial.image.steps));
-  const [loraScaleText, setLoraScaleText] = useState(String(initial.image.loraScale));
   const [testPrompt, setTestPrompt] = useState("");
   const [busy, setBusy] = useState<Busy>(null);
   const [reloading, setReloading] = useState(false);
@@ -85,7 +84,6 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
     setImage(next.image);
     setImageModels(next.imageModels ?? []);
     setStepsText(String(next.image.steps));
-    setLoraScaleText(String(next.image.loraScale));
   }
 
   function absorb(data: SettingsActionResponse): SettingsState {
@@ -103,21 +101,15 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
   function buildImagePayload(): { payload?: ImageConfig; error?: string } {
     const isApi = image.backend === "api";
     const parsedSteps = Number.parseInt(stepsText, 10);
-    const parsedScale = Number.parseFloat(loraScaleText);
     let steps = Number.isFinite(parsedSteps) ? parsedSteps : image.steps;
-    let loraScale = Number.isFinite(parsedScale) ? parsedScale : image.loraScale;
     if (!isApi) {
-      // 步数与 LoRA 权重只属于 mflux；切到自定义 API 时隐藏的字段不参与校验。
+      // 步数只属于本地 mflux；切到自定义 API 时隐藏的字段不参与校验。
       if (!Number.isFinite(parsedSteps) || parsedSteps < 1 || parsedSteps > 50) {
         return { error: "步数需要是 1 到 50 之间的整数。" };
       }
-      if (!Number.isFinite(parsedScale) || parsedScale < 0 || parsedScale > 2) {
-        return { error: "LoRA 权重需要是 0 到 2 之间的数字。" };
-      }
       steps = parsedSteps;
-      loraScale = parsedScale;
     }
-    const next: ImageConfig = { ...image, steps, loraScale };
+    const next: ImageConfig = { ...image, steps };
     if (isApi) {
       const base = next.apiBaseUrl.trim();
       if (!base) return { error: "请填写自定义生图接口的地址（到 /v1 为止）。" };
@@ -262,7 +254,9 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
     }
   }
 
-  const modelOptions = imageModels.length > 0 ? imageModels : [{ id: image.model, label: image.model }];
+  const modelLabel = imageModels.length > 0
+    ? imageModels[0].label
+    : "FLUX.2 klein 4B · Q4（4 步 · 内置 NSFW LoRA）";
   const resolutionValue = `${image.width}x${image.height}`;
   const resolutionKnown = RESOLUTIONS.some((r) => r.key === resolutionValue);
   const isMflux = image.backend === "mflux";
@@ -271,10 +265,10 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
   return (
     <div className="ngd-set-pane ngd-set-image">
       <PaneHead
-        kicker="SCENES"
-        title="情景配图"
+        kicker="IMAGES · SIDE A + SIDE B"
+        title="配图与暗面"
         tint="var(--n-aqua)"
-        lead="给聊天模式的会长消息配「此刻」的情景图。可用本地 mflux，或你自己的 OpenAI 兼容生图接口。画风、分辨率与 LoRA 都在这里定。"
+        lead="情景配图与暗面场景图共用同一个本地模型：FLUX.2 klein 4B Q4 + 内置 NSFW LoRA（R18 开启时自动启用）。占位的双模型已经移除；画风、分辨率与步数在这里定。"
         right={
           <>
             <Badge tint={image.enabled ? "gold" : "muted"}>{image.enabled ? "已开启" : "已关闭"}</Badge>
@@ -290,7 +284,7 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
               checked={image.enabled}
               onChange={(next) => void toggleEnabled(next)}
               label="开启情景配图"
-              hint="开启后，酒馆里的会长消息可以配「此刻」的情景图；关闭后不会自动生图。切换立即保存。"
+              hint="开启后，酒馆里的会长消息可以配「此刻」的情景图；暗面场景图由聊天右栏的暗面卡片单独生成（共用模型）。切换立即保存。"
               tint="var(--n-gold)"
               disabled={actionsDisabled}
             />
@@ -315,17 +309,11 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
               </select>
             </Field>
             {isMflux ? (
-              <Field label="模型" hint="换模型会改变画风与速度。">
-                <select
-                  className="ngd-select"
-                  value={image.model}
-                  onChange={(e) => update({ model: e.target.value })}
-                  aria-label="生图模型"
-                >
-                  {modelOptions.map((m) => (
-                    <option key={m.id} value={m.id}>{m.label}</option>
-                  ))}
-                </select>
+              <Field label="内置生图模型" hint="唯一内置模型，已替你选好；不用再挑模型。">
+                <div className="ngd-set-fixedmodel">
+                  <strong>{modelLabel}</strong>
+                  <Badge tint="gold">已内置</Badge>
+                </div>
               </Field>
             ) : (
               <TextInput
@@ -392,61 +380,36 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
           {isMflux ? (
             <>
               <div className="ngd-set-subhead">
-                <span>LORA · 可选</span>
+                <span>内置 LORA</span>
                 <i aria-hidden />
               </div>
-              <div className="ngd-set-grid2">
-                <TextInput
-                  label="LoRA 路径（可选）"
-                  value={image.loraPath}
-                  onChange={(v) => update({ loraPath: v })}
-                  placeholder="~/mflux-loras/xxx.safetensors"
-                  hint="本地 .safetensors 路径或 HF 仓库 id；挂上后 mflux 会打印「Applied to N layers」。"
-                />
-                <Field label="LoRA 权重" hint="0–2；默认 0.8。作用太弱可调到 1.0 以上。">
-                  <input
-                    className="ngd-input ngd-set-num"
-                    type="number"
-                    min={0}
-                    max={2}
-                    step={0.05}
-                    inputMode="decimal"
-                    value={loraScaleText}
-                    onChange={(e) => setLoraScaleText(e.target.value)}
-                  />
-                </Field>
-              </div>
-              <div className="ngd-set-grid2">
-                <Field label="LoRA 只用于哪个模型" hint="切到别的模型时自动不挂，避免错配。">
-                  <select
-                    className="ngd-select"
-                    value={image.loraModel}
-                    onChange={(e) => update({ loraModel: e.target.value })}
-                    aria-label="LoRA 限定模型"
-                  >
-                    <option value="">不限</option>
-                    {modelOptions.map((m) => (
-                      <option key={m.id} value={m.id}>{m.label}</option>
-                    ))}
-                  </select>
-                </Field>
-                <TextInput
-                  label="LoRA 触发词（可选）"
-                  value={image.loraTrigger}
-                  onChange={(v) => update({ loraTrigger: v })}
-                  placeholder="例如 LoRA 作者给的触发词"
-                  hint="挂 LoRA 时会追加在提示词最前。"
-                />
+              <div className="ngd-set-bakedlora">
+                <div className="ngd-set-bakedlora-row">
+                  <div className="ngd-set-bakedlora-name">
+                    <strong>NSFW LoRA</strong>
+                    <Badge tint="rose">R18 自动启用</Badge>
+                  </div>
+                  <p>Party Time – Female Nudity · Klein 4B v2.1</p>
+                  <span>权重 0.65 · 仅在 R18 开启（或暗面场景图）时挂载</span>
+                </div>
+                <div className="ngd-set-bakedlora-row">
+                  <div className="ngd-set-bakedlora-name">
+                    <strong>Anatomy Fixer</strong>
+                    <Badge tint="aqua">始终启用</Badge>
+                  </div>
+                  <p>Klein Anatomy / Quality Fixer · 4B</p>
+                  <span>修 Klein 4B 的肢体与细节，普通 / 成人场景都会挂</span>
+                </div>
               </div>
               <p className="ngd-set-note">
-                提示：4-bit 量化底模上 LoRA 的影响会被明显削弱（mflux 会把相关层提升到 q8 尽量保真）。若作用太弱，可把权重调到 1.0+、补上触发词，或改用未量化的底模。
+                模型与 LoRA 都已内置到本机（Application Support/NgPlusGuild/models），无需再手填 LoRA 路径；R18 关闭时不会给普通场景挂 NSFW LoRA。暗面场景图以会长的明面肖像为参考，情景配图继续用会话背景作参考。
               </p>
 
               <details className="ngd-set-adv">
-                <summary>高级选项 · 步数、量化与模型路径</summary>
+                <summary>高级选项 · 步数、mflux 路径与 HF 端点</summary>
                 <div className="ngd-set-advbody">
                   <div className="ngd-set-grid2">
-                    <Field label="步数" hint="1–50；4 步最快，步数越多越细。">
+                    <Field label="步数" hint="1–50；4 步最快（默认），步数越多越细。">
                       <input
                         className="ngd-input ngd-set-num"
                         type="number"
@@ -458,17 +421,8 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
                         onChange={(e) => setStepsText(e.target.value)}
                       />
                     </Field>
-                    <Field label="量化" hint="4-bit 更省内存，8-bit 更精细，0 = 不量化。">
-                      <select
-                        className="ngd-select"
-                        value={String(image.quantize)}
-                        onChange={(e) => update({ quantize: Number(e.target.value) })}
-                        aria-label="量化位宽"
-                      >
-                        <option value="4">4-bit · 省内存（默认）</option>
-                        <option value="8">8-bit · 更精细</option>
-                        <option value="0">不量化 · 最精细</option>
-                      </select>
+                    <Field label="模型预量化" hint="FLUX.2 klein 4B Q4（4.62GB）；已预量化，不能再选位宽。">
+                      <div className="ngd-set-readonly">Q4 · 4.62 GB</div>
                     </Field>
                   </div>
                   <div className="ngd-set-grid2">

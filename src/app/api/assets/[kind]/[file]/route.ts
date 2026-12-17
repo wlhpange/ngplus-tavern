@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 /** 读取本机资产（会长头像 / 聊天背景）。文件名为 UUID，可长缓存。 */
 
-const KINDS: AssetKind[] = ["avatar", "background", "scene"];
+const KINDS: AssetKind[] = ["avatar", "background", "scene", "dark"];
 
 function parseKind(value: string): AssetKind | null {
   return (KINDS as string[]).includes(value) ? (value as AssetKind) : null;

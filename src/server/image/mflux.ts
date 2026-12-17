@@ -4,7 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import type { ImageConfig } from "./config";
+import {
+  anatomyLoraPath,
+  localFluxModelDir,
+  ANATOMY_LORA_SCALE,
+  type ImageConfig,
+} from "./config";
 import { generateImageViaApi } from "./api";
 
 /**
@@ -91,26 +96,28 @@ export interface MfluxModelDef {
   steps: number;
   /** 是否支持参考图（图像条件生成）；Z-Image 无 edit 命令，置 false */
   supportsRefs?: boolean;
+  /** 第三方 / 预量化权重必须显式指定 --base-model（如 flux2-klein-4b） */
+  baseModel?: string;
+  /** 权重已自带量化：不要再传 -q，否则会二次量化 */
+  prequantized?: boolean;
 }
 
-/** 支持的生图模型（加新模型只在这里登记） */
+/**
+ * 唯一内置生图模型：FLUX.2 klein 4B · Q4（mflux-community 预量化）+ 内置 NSFW LoRA。
+ * 用户验收时只保留这一个模型——旧的两个占位模型（FLUX.2 klein 4B-bf16 / Z-Image turbo）已移除。
+ * 本地已下载 models/flux2-klein-4b-q4 时走本地目录；否则按 HF repo id 解析。
+ */
 export const MFLUX_MODELS: MfluxModelDef[] = [
   {
     id: "flux2-klein-4b",
-    label: "FLUX.2 klein 4B（4 步 · 快 · Apache-2.0）",
+    label: "FLUX.2 klein 4B · Q4（4 步 · 内置 NSFW LoRA）",
     command: "mflux-generate-flux2",
     editCommand: "mflux-generate-flux2-edit",
-    model: "flux2-klein-4b",
+    model: "mflux-community/flux2-klein-4b-mflux-q4",
+    baseModel: "flux2-klein-4b",
+    prequantized: true,
     steps: 4,
-  },
-  {
-    id: "z-image-turbo",
-    label: "Z-Image turbo（9 步 · 6B · 快）",
-    command: "mflux-generate-z-image-turbo",
-    editCommand: "mflux-generate-z-image-turbo",
-    model: "filipstrand/Z-Image-Turbo-mflux-4bit",
-    steps: 9,
-    supportsRefs: false,
+    supportsRefs: true,
   },
 ];
 
@@ -147,17 +154,29 @@ export function buildMfluxArgs(
   cfg: Pick<ImageConfig, "model" | "steps" | "width" | "height" | "quantize"> & {
     loraPath?: string;
     loraScale?: number;
-    loraModel?: string;
   },
   prompt: string,
   outputPath: string,
   seed: number,
   referencePaths: string[] = [],
+  options: {
+    /** R18 已开启（或暗面场景图）：才挂 NSFW LoRA */
+    adult?: boolean;
+    /** 本地预量化模型目录；缺省用内置模型仓库 id */
+    model?: string;
+    /** 辅助 Anatomy Fixer LoRA（调用方确认文件存在后再传） */
+    anatomyLoraPath?: string | null;
+  } = {},
 ): string[] {
   const def = modelDef(cfg.model);
   const args = [
     "--model",
-    def.model,
+    options.model || def.model,
+  ];
+  if (def.baseModel) args.push("--base-model", def.baseModel);
+  // 16GB 统一内存：decode 前释放 text encoder / transformer，避免与其它 app 抢内存。
+  args.push("--low-ram");
+  args.push(
     "--prompt",
     prompt,
     "--width",
@@ -170,13 +189,19 @@ export function buildMfluxArgs(
     String(seed),
     "--output",
     outputPath,
-  ];
-  if (cfg.quantize === 4 || cfg.quantize === 8) {
+  );
+  // 预量化权重自家带量化，不能再 -q；仅老的非预量化配置才加。
+  if (!def.prequantized && (cfg.quantize === 4 || cfg.quantize === 8)) {
     args.push("-q", String(cfg.quantize));
   }
-  // LoRA：只在该 LoRA 属于当前模型时挂（避免切模型错配）
-  if (cfg.loraPath && (!cfg.loraModel || cfg.loraModel === cfg.model)) {
-    args.push("--lora", cfg.loraPath, String(cfg.loraScale ?? 0.8));
+  // NSFW LoRA 只在 R18 已开启（或暗面）时挂；SFW 场景不挂，避免画风/裸露漂移。
+  if (options.adult && cfg.loraPath) {
+    args.push("--lora", cfg.loraPath, String(cfg.loraScale ?? 0.7));
+  }
+  // 解剖/质量修复 LoRA：始终挂（非 NSFW 内容，修 Klein 4B 的肢体细节）。
+  const anatomy = options.anatomyLoraPath?.trim();
+  if (anatomy && anatomy !== cfg.loraPath) {
+    args.push("--lora", anatomy, String(ANATOMY_LORA_SCALE));
   }
   // 图像条件生成：把参考图路径交给 --image-paths（仅支持参考图的模型）
   if (def.supportsRefs !== false && referencePaths.length > 0) {
@@ -213,6 +238,8 @@ export interface GenerateInput {
   prompt: string;
   /** 参考图（图像条件生成）；空则纯文生图 */
   referencePaths?: string[];
+  /** R18 已开启：挂内置 NSFW LoRA（SFW 不挂） */
+  adult?: boolean;
   signal?: AbortSignal;
 }
 
@@ -248,8 +275,17 @@ export async function generateImage(
   const outPath = path.join(os.tmpdir(), `ngplus-scene-${randomUUID()}.png`);
   const seed = Math.floor(Math.random() * 2_147_483_647);
   // LoRA 触发词：挂 LoRA 时追加在提示词最前（不改变 buildScenePrompt 的固定风格前缀）
-  const prompt = applyLoraTrigger(input.prompt, cfg.loraPath, cfg.loraTrigger);
-  const args = buildMfluxArgs(cfg, prompt, outPath, seed, input.referencePaths);
+  const prompt = input.adult
+    ? applyLoraTrigger(input.prompt, cfg.loraPath, cfg.loraTrigger)
+    : input.prompt;
+  const localModel = localFluxModelDir();
+  const anatomy = anatomyLoraPath();
+  const anatomyUsable = fs.existsSync(anatomy) && anatomy !== cfg.loraPath ? anatomy : null;
+  const args = buildMfluxArgs(cfg, prompt, outPath, seed, input.referencePaths, {
+    adult: Boolean(input.adult),
+    model: localModel ?? undefined,
+    anatomyLoraPath: anatomyUsable,
+  });
 
   // 注入 HF 端点：mflux 底层用 huggingface_hub，读 HF_ENDPOINT 决定下载地址。
   // 指向国内镜像即可免 VPN 下载模型。
@@ -267,6 +303,10 @@ export async function generateImage(
     "HTTP_PROXY",
     "https_proxy",
     "HTTPS_PROXY",
+    // 本机 NO_PROXY 常含 `[::1]`；httpx 解析它时会在 normalize_port 直接抛 InvalidURL。
+    // 既然已经决定直连 HF 镜像，就把它一并清掉。
+    "no_proxy",
+    "NO_PROXY",
   ]) {
     delete env[k];
   }

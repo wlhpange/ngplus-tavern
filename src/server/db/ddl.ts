@@ -239,6 +239,19 @@ CREATE TABLE IF NOT EXISTS master_affinity (
   updated_at INTEGER NOT NULL
 );
 
+-- 暗面场景图：独立于 chat_log 消息配图（messages 的 data/scenes/<messageId>）；
+-- 每生成一张落一条，按会长聚合图库，永不覆盖。
+CREATE TABLE IF NOT EXISTS master_dark_images (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  master_id TEXT NOT NULL,
+  session_id TEXT,
+  source_message_id TEXT,
+  filename TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 -- ============================================================
 -- 索引（V1.5 性优化）：热查询路径全部走索引，避免全表扫描+排序。
 -- chat_log 只增不减：每条消息 loadHistory 按 user_id+created_at 倒序取 20 条。
@@ -262,4 +275,5 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_events_day ON daily_events(user_id, 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_master_world_books_unique ON master_world_books(master_id, book_id);
 CREATE INDEX IF NOT EXISTS idx_master_world_books_master ON master_world_books(user_id, master_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_master_affinity_unique ON master_affinity(user_id, master_id);
+CREATE INDEX IF NOT EXISTS idx_master_dark_images_master ON master_dark_images(user_id, master_id, created_at);
 `;

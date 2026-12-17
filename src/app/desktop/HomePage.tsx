@@ -5,11 +5,14 @@ import {
   ArrowDown,
   ArrowRight,
   Clock,
+  Images,
   MessageCircle,
+  Moon,
   Pencil,
   Plus,
   ScrollText,
   Sparkles,
+  Sun,
   Trash2,
   X,
 } from "lucide-react";
@@ -18,6 +21,8 @@ import { useDesktop } from "./context";
 import type {
   ChatResponse,
   ChatSessionSummary,
+  DarkSceneImage,
+  DarkSceneJob,
   HistoryResponse,
   Mode,
   TimelineItem,
@@ -43,8 +48,10 @@ import {
   MessageRow,
   SettlementRowWrap,
 } from "./HomeMessageParts";
+import { DarkSceneGalleryModal } from "./DarkSceneGallery";
 
 const MODE_KEY = "ngplus.chat.mode";
+const PORTRAIT_SIDE_KEY = "ngplus.portrait.side";
 const RENDER_PAGE = 60;
 const NOTICE_TTL = 30_000;
 
@@ -72,6 +79,13 @@ function initialMode(): Mode {
     if (saved === "chat" || saved === "quest") return saved;
   } catch { /* ignore */ }
   return "quest";
+}
+
+function initialPortraitSide(): "normal" | "alt" {
+  if (typeof window === "undefined") return "normal";
+  try {
+    return window.localStorage.getItem(PORTRAIT_SIDE_KEY) === "alt" ? "alt" : "normal";
+  } catch { return "normal"; }
 }
 
 export default function HomePage() {
@@ -104,6 +118,14 @@ export default function HomePage() {
   const [bgBusy, setBgBusy] = useState(false);
   const [quests, setQuests] = useState<QuestBrief[]>([]);
   const [today] = useState(() => new Date());
+  const [portraitSide, setPortraitSide] = useState<"normal" | "alt">(initialPortraitSide);
+  const [darkImages, setDarkImages] = useState<DarkSceneImage[]>([]);
+  const [darkJob, setDarkJob] = useState<DarkSceneJob | null>(null);
+  const [darkGalleryOpen, setDarkGalleryOpen] = useState(false);
+  const [darkGalleryFocus, setDarkGalleryFocus] = useState<string | null>(null);
+  const [darkLoading, setDarkLoading] = useState(false);
+  const [darkStarting, setDarkStarting] = useState(false);
+  const [darkError, setDarkError] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const bgInputRef = useRef<HTMLInputElement>(null);
@@ -140,10 +162,13 @@ export default function HomePage() {
     }
     return ctx.activeMaster;
   }, [mode, activeChatMasterId, ctx.settings?.chatMasterEffectiveId, ctx.masters, ctx.activeMaster]);
-  const altURL = rpEnabled ? (displayMaster?.avatarAlt ?? null) : null;
-  const useAlt = Boolean(altURL);
+  const altURL = displayMaster?.avatarAlt ?? null;
+  const canUseAlt = Boolean(rpEnabled && altURL);
+  const useAlt = canUseAlt && portraitSide === "alt";
   const normalURL = displayMaster?.avatar ?? masterAvatar ?? null;
   const portraitURL = useAlt ? altURL : normalURL;
+  const darkMasterId = displayMaster?.id ?? null;
+  const darkGenerating = darkJob?.status === "queued" || darkJob?.status === "running";
   const affinity = ctx.intimacyLabel || "初识";
   const heroTags = (displayMaster?.tags ?? []).filter((t) => t !== "会长" && t !== "官方").slice(0, 3);
   const heroIntro = displayMaster?.selfIntro ?? "";
@@ -389,7 +414,123 @@ export default function HomePage() {
     finally { setBgBusy(false); }
   }, [bgBusy, loadTimeline, sessionId, toast]);
 
+  // MARK: portrait side & 暗面场景图
+
+  useEffect(() => {
+    try { window.localStorage.setItem(PORTRAIT_SIDE_KEY, portraitSide); } catch { /* ignore */ }
+  }, [portraitSide]);
+
+  // 暗面时加载该会长的暗面图库 + 最近任务（刷新后可接着轮询）。
+  useEffect(() => {
+    if (!useAlt || mode !== "chat" || !darkMasterId) {
+      setDarkImages([]);
+      setDarkJob(null);
+      setDarkError(null);
+      setDarkLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setDarkImages([]);
+    setDarkJob(null);
+    setDarkError(null);
+    setDarkLoading(true);
+    fetch(`/api/chat/dark-scenes?masterId=${encodeURIComponent(darkMasterId)}`)
+      .then(async (res) => {
+        const d = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          images?: DarkSceneImage[];
+          job?: DarkSceneJob | null;
+          error?: string;
+        } | null;
+        if (!res.ok || !d?.ok) throw new Error(d?.error ?? "暗面图库没能翻开。");
+        return d;
+      })
+      .then((d) => {
+        if (cancelled) return;
+        setDarkImages(d.images ?? []);
+        setDarkJob(d.job ?? null);
+        setDarkError(d.job?.status === "error" ? d.job.error ?? "上一张暗面场景图没有画成。" : null);
+      })
+      .catch((e) => {
+        if (!cancelled) setDarkError(e instanceof Error ? e.message : "暗面图库没能翻开。");
+      })
+      .finally(() => { if (!cancelled) setDarkLoading(false); });
+    return () => { cancelled = true; };
+  }, [useAlt, mode, darkMasterId]);
+
+  // 轮询在途任务：queued/running → done/error。
+  useEffect(() => {
+    if (!useAlt || mode !== "chat" || !darkMasterId) return;
+    if (!darkJob || (darkJob.status !== "queued" && darkJob.status !== "running")) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/chat/dark-scenes?masterId=${encodeURIComponent(darkMasterId)}`);
+        const d = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          images?: DarkSceneImage[];
+          job?: DarkSceneJob | null;
+        } | null;
+        if (cancelled || !res.ok || !d || !d.ok) return;
+        setDarkImages(d.images ?? []);
+        setDarkJob(d.job ?? null);
+        if (d.job?.status === "error") {
+          setDarkError(d.job.error ?? "暗面场景图没有画成，请再试一次。");
+          toast(d.job.error ?? "暗面场景图没有画成。", "error");
+        } else if (d.job?.status === "done") {
+          setDarkError(null);
+          toast("这一张暗面时刻已经收进相册。", "success");
+        }
+      } catch { /* keep polling */ }
+    };
+    const timer = window.setInterval(() => void poll(), 2000);
+    void poll();
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [useAlt, mode, darkMasterId, darkJob?.id, darkJob?.status, toast]);
+
+  useEffect(() => {
+    setDarkGalleryOpen(false);
+    setDarkGalleryFocus(null);
+  }, [darkMasterId]);
+
+  const startDarkScene = useCallback(async () => {
+    if (!darkMasterId || darkGenerating || darkStarting) return;
+    if (sending || serverPending) {
+      toast("等这一轮回复落定再生成——暗面场景要严格按当前这一幕来写。", "info");
+      return;
+    }
+    if (!sessionId) {
+      toast("先和会长聊两句，再生成暗面场景。", "info");
+      return;
+    }
+    setDarkStarting(true);
+    setDarkError(null);
+    try {
+      const res = await fetch("/api/chat/dark-scenes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ masterId: darkMasterId, sessionId }),
+      });
+      const d = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        job?: DarkSceneJob;
+        error?: string;
+      } | null;
+      if (!res.ok || !d || d.error) throw new Error(d?.error ?? "暗面场景图没有开始。");
+      setDarkJob(d.job ?? null);
+      if (d.job?.status === "error") setDarkError(d.job.error ?? "暗面场景图没有画成。");
+      else toast("正在为当前这一幕描一张暗面。", "info");
+    } catch (e) {
+      const message = e instanceof Error && e.message ? e.message : "暗面场景图没有开始。";
+      setDarkError(message);
+      toast(message, "error");
+    } finally {
+      setDarkStarting(false);
+    }
+  }, [darkMasterId, darkGenerating, darkStarting, sending, serverPending, sessionId, toast]);
+
   // MARK: scroll behaviour
+
 
   useLayoutEffect(() => {
     const el = scrollRef.current;
@@ -868,12 +1009,96 @@ export default function HomePage() {
                 </div>
               </div>
             </div>
+            <div className="ngd-portraitswitch" role="group" aria-label="切换会长肖像（明面 / 暗面）">
+              <button
+                type="button"
+                className={cx("ngd-portraitswitch-btn", !useAlt && "is-on")}
+                aria-pressed={!useAlt}
+                onClick={() => setPortraitSide("normal")}
+              >
+                <Sun size={12} strokeWidth={1.8} /> 明面
+              </button>
+              <button
+                type="button"
+                className={cx("ngd-portraitswitch-btn is-dark", useAlt && "is-on")}
+                aria-pressed={useAlt}
+                disabled={!canUseAlt}
+                title={canUseAlt ? "切换到暗面肖像" : !altURL ? "这位会长还没有暗面肖像——可在「会长 → 肖像工作室」上传" : "先在「设置 → 内容/R18」开启 R18 内容"}
+                onClick={() => { if (canUseAlt) setPortraitSide("alt"); }}
+              >
+                <Moon size={12} strokeWidth={1.8} /> 暗面 <i className="ngd-portraitswitch-r18">R18</i>
+              </button>
+              {!canUseAlt ? (
+                <span className="ngd-portraitswitch-note">{!altURL ? "未设暗面" : "R18 未开启"}</span>
+              ) : null}
+            </div>
             {heroIntro ? <p className="ngd-presence-intro">{heroIntro}</p> : null}
             <div className="ngd-presence-actions">
               <Btn tone="quiet" size="xs" full icon={<ArrowRight size={11} />} onClick={() => navigate("masters")}>更换会长</Btn>
               <Btn tone="ghost" size="xs" full onClick={() => { if (greetingMasterId) setGreetingEditorOpen(true); else toast("还没有可以编辑的会长卡。", "error"); }}>开场白</Btn>
             </div>
           </div>
+
+          {useAlt && mode === "chat" ? (
+            <section className="ngd-railcard ngd-darkscenes" aria-label="暗面场景图">
+              <div className="ngd-railcard-head">
+                <Kicker text="暗面时刻 · SIDE B" tint="var(--n-rose)" />
+                <span className="ngd-darkcount">{darkImages.length} 张</span>
+              </div>
+              <p className="ngd-darkscenes-lead">
+                以明面肖像为参考，严格按当前这一幕描摹；每次点一下，就多留一张。
+              </p>
+              <div className="ngd-darkscenes-actions">
+                <Btn
+                  tone="rose"
+                  size="sm"
+                  full
+                  icon={<Sparkles size={12} strokeWidth={1.9} />}
+                  loading={darkGenerating}
+                  disabled={darkGenerating || darkStarting || darkLoading || !sessionId}
+                  onClick={() => void startDarkScene()}
+                  title={!sessionId ? "先和会长聊两句，再生成暗面场景" : undefined}
+                >
+                  {darkGenerating ? "正在描摹当前这一幕…" : "生成当前暗面场景"}
+                </Btn>
+              </div>
+              {darkGenerating ? (
+                <p className="ngd-darkscenes-hint">首次会加载本地模型（约 1–2 分钟）；完成后这张会收进下面的相册。</p>
+              ) : null}
+              {darkError ? (
+                <div className="ngd-darkscenes-error" role="alert">{darkError}</div>
+              ) : null}
+              {darkLoading && darkImages.length === 0 ? (
+                <div className="ngd-darkscenes-loading"><Spinner size={13} label="正在翻开暗面相册……" /></div>
+              ) : darkImages.length > 0 ? (
+                <>
+                  <div className="ngd-darkgrid">
+                    {darkImages.slice(0, 4).map((img) => (
+                      <button
+                        key={img.id}
+                        type="button"
+                        className="ngd-darkthumb"
+                        title={img.prompt}
+                        onClick={() => { setDarkGalleryFocus(img.id); setDarkGalleryOpen(true); }}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={img.url} alt={`暗面场景图 · ${fmtDate(img.createdAt)}`} loading="lazy" draggable={false} />
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="ngd-textbtn gold ngd-darkopen"
+                    onClick={() => { setDarkGalleryFocus(null); setDarkGalleryOpen(true); }}
+                  >
+                    <Images size={11} /> 查看全部 {darkImages.length} 张 →
+                  </button>
+                </>
+              ) : !darkLoading ? (
+                <p className="ngd-railcard-empty">还没有暗面时刻。点上面的按钮，把当前这一幕留成第一张。</p>
+              ) : null}
+            </section>
+          ) : null}
 
           <button type="button" className="ngd-stats" onClick={() => navigate("character")}>
             <div className="ngd-stats-head"><Kicker text="冒险者档案" tint="var(--n-aqua)" /><ArrowRight size={11} /></div>
@@ -977,6 +1202,15 @@ export default function HomePage() {
             if (modeRef.current === "chat") loadTimeline("chat", sessionRef.current);
             void refreshShell();
           }}
+        />
+      ) : null}
+
+      {darkGalleryOpen && useAlt && darkMasterId ? (
+        <DarkSceneGalleryModal
+          masterName={displayMaster?.name ?? masterName}
+          images={darkImages}
+          initialId={darkGalleryFocus}
+          onClose={() => { setDarkGalleryOpen(false); setDarkGalleryFocus(null); }}
         />
       ) : null}
     </section>
