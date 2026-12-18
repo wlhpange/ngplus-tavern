@@ -82,7 +82,7 @@
 - **协会商店**：金币、商品列表、解锁/购买确认；**技能星图**：技能节点、购买、条件分支。
 - **世界书**：词条增删改、分类/启用、排序、搜索；**记忆书**：生理/情感/事实/关系等记忆、编辑/删除、按会话筛选。
 - **聊天记录**：搜索（防抖）、筛选、日期跳转、时间线、结算详情与旧档案。
-- **协会设置**：协会（界面字号、R18、聊天模式会长、冒险者卡、音效）；模型与渠道（3 个渠道、Key、测试连接）；**配图与暗面**（单一内置模型 + 内置 NSFW/Anatomy LoRA 只读信息，后端/分辨率/画风/步数/测试生图）；数据与备份（路径打开、备份清单）。字号在 100%–140% 之间实时生效（默认 118%，`⌘ = / − / 0`），仅缩放文字。
+- **协会设置**：协会（界面字号、R18、聊天模式会长、冒险者卡、音效）；模型与渠道（3 个渠道、Key、测试连接）；**配图与暗面**（生图后端：本地 mflux / Venice API / 自定义 API；单一内置模型 + 内置 NSFW/Anatomy LoRA；Venice Key 与默认模型；分辨率/画风/步数/测试生图）；数据与备份（路径打开、备份清单）。字号在 100%–140% 之间实时生效（默认 118%，`⌘ = / − / 0`），仅缩放文字。
 - **全局**：⌘K 命令面板、Toast、确认 / 输入弹层、灯箱、结算 / 晋段仪式、错误页；所有文案中文。
 
 ### 配图模块增补（2026-12-18）
@@ -90,6 +90,14 @@
 - **单一本地模型**：FLUX.2 klein 4B · Q4（mflux 预量化，4.62GB）+ 内置 NSFW LoRA（Party Time – Female Nudity v2.1，0.65，仅 R18 时挂）+ Anatomy Fixer（2.0，始终挂）；旧占位双模型与手动 LoRA/量化表单已移除。模型在 `Application Support/NgPlusGuild/models/`，换机跑 `scripts/setup-image-models.sh`。
 - **暗面场景图**：独立于消息级「给这一幕配图」——独立按钮/路由/表/资产目录；当前最新一幕必须是会长回复，文字模型提炼成严格的一帧描述（R18 如实、不写固定外貌），明面肖像为参考图，生成一张存一张并按会长跨会话聚合；相册可看网格、大图、当时的场景描述。
 - 选型依据、LoRA 来源与 SHA-256、Prompt 策略、API/data schema、实测性能、E2E 与已知限制详见 **[IMAGE-MODULE.md](./IMAGE-MODULE.md)**。
+
+### 配图模块增补（2026-12-19）：Venice API + 可编辑请求预览
+
+- **Venice 云端 R18 API**：设置 → 配图与暗面 → 生图后端选「Venice API」并填 Key。按张预付（$0.01 起）：`wai-Illustrious` 二次元 $0.01、`lustify-v8` 写实 $0.01、`qwen-image-3` 高画质 $0.04（中英文皆可、无水印）、`qwen-edit-uncensored` 参考图锁脸 $0.04。实测 6–9 秒/张；R18 时默认 `safe_mode:false`，关闭 R18 强制 `safe_mode:true`。
+- **API 模式先预览再发送**：点击消息「为这一幕配图」或暗面「生成当前暗面场景」→ 弹出 **可编辑请求框**（模型、英文 Prompt、宽/高或 `aspect_ratio`、negative_prompt、safe_mode、明面肖像参考、可展开的请求 JSON）→ 再次点「确认发送 · 生成」才真正调 API，或点「改用本地生成」走 mflux。第一次点击不会发送、不会扣费。取消无副作用。
+- **暗面默认 Qwen Edit 锁脸**：以明面肖像为 `image` 参考走 `/image/edit`；下拉换成 WAI/Lustify/Qwen Image 3 时自动切换为 `/image/generate` 文生图（不发送参考图）。消息情景图走 `generate`，WAI/Lustify 的提示词在预览阶段自动生成英文。
+- 新后端/contract：`src/server/image/venice.ts`、`src/server/image/request.ts`、`src/app/desktop/ImageRequestModal.tsx`；`/api/chat/image` 与 `/api/chat/dark-scenes` 新增 `action:"preview" | "confirm"`，`startSceneJob` / `startDarkSceneJob` 接受 `options`（finalPrompt/backend/model/width/height/aspectRatio/negativePrompt/safeMode）。原有本地直出路径保留。
+- 详见 [IMAGE-MODULE.md](./IMAGE-MODULE.md) 的 2026-12-19 增补章节。
 
 ## 设计系统 · 夜航会馆
 
@@ -110,7 +118,7 @@ scripts/build-electron.sh --install
 - 产物：`dist/二周目协会.app`；安装到 `/Applications/二周目协会.app`（会替换旧版）。
 - `--install` 成功后会移除 `dist/二周目协会.app` 同名副本——否则 Finder/Spotlight 会搜到两个同名 app（且 dist 副本可能带旧 Electron 图标缩略图）。需要保留分发产物时，不带 `--install` 构建。
 - `--install` 会先检查安装版是否正在运行：运行中会中止并提示先 ⌘Q；确认退出后用临时目录 ditto 再替换，不会在运行中删掉 app。
-- 本次最终构建标签：`2026121721`（`/Applications/二周目协会.app` 即此版本）。
+- 本次最终构建标签：`2026121901`（`/Applications/二周目协会.app` 即此版本，2026-12-19 增补；`2026121721` 为前一版）。
 - 脚本会生成干净的 `Backend/seed-data/ngplus.db`，不触碰用户真实数据。
 - 干净克隆无需先手动下载 Electron：脚本检测到 `node_modules/electron/dist/Electron.app` 缺失时会执行 `node node_modules/electron/install.js`。
 - 运行时缓存按 `backend-build-id.txt` 校验；复制保留相对符号链接（缓存自包含，移动 / 删除 .app 后仍可启动）。
@@ -124,16 +132,19 @@ scripts/build-electron.sh --install
 - 单用户、本机运行；后端只监听 `127.0.0.1`；应用没有登录，**不要**把服务暴露公网。
 - 不携带任何真实 API Key；Key 只在 `env.local`（0600）或本机数据库中。**写进项目根 `.env.local` 的 Key 不会自动被桌面版读取**——桌面版用 `Application Support` 里的 `env.local`，设置页「模型与渠道」可填。
 - 配图模型与两枚 LoRA 在 `Application Support/NgPlusGuild/models/`（约 5GB；不进 Git，也不在 `data/` 里）。暗面图片在 `data/dark-scenes/` + `master_dark_images` 表；备份带走 `data/`，模型用 `scripts/setup-image-models.sh` 重下。
+- Venice / 自定义生图 API Key 存在本机 `data/ngplus.db` 的 app_settings 中（不进 Git）；备份 DB 会包含密钥，注意保管。
 - 与 SwiftUI 版共用 `NgPlusGuild` 数据目录，所以旧存档自动继承；但**不要同时运行两个版本**（构建脚本会替换旧 app；数据路径一致）。
 - 首次启动不碰已有 `data/`；QA 一律用临时 `NGPLUS_DATA_DIR`。
 
 ## 验证与手感
 
-最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121721)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：49 个文件 / 501 条通过；`pnpm exec tsc --noEmit`：0 错。
+最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121901)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：51 个文件 / 521 条通过；`pnpm exec tsc --noEmit`：0 错。
 
 > 2026-12-17 晚另做了一轮 bug 巡检：3 份只读静态审查 + 安装版动态回归，修复了运行时缓存自包含、Electron 自动下载、退出等待/后端自动恢复、Home 流式与加载竞态、导出上限、记忆/世界书/委托竞态等。详见 [BUG-TEST.md](./BUG-TEST.md)。
 
 > 2026-12-18 配图模块增补：同一 tag 重新构建并安装。真实 mflux 暗面 E2E 两次生成 111s / 114s；重启图库、R18 关闭、设置保存、消息情景图回归均通过；见 [IMAGE-MODULE.md](./IMAGE-MODULE.md)。
+
+> 2026-12-19 Venice 增补：真实 API E2E（QA 数据，余额从 $4.76 → $4.69）：Qwen Edit 暗面 8.1s（$0.04，编辑 prompt 原样入库）、WAI 暗面 6.1s（$0.01）、本地 mflux 备选成功（275s，系统波动）、消息 WAI 6.1s / Lustify 6.1s（各 $0.01）；预览→取消不扣费、不改图库。真实存档冒烟：backend=venice、默认 WAI、Key 已存，当前会长旧暗面 6 张正常加载，console 0 error。
 
 ### 安装版 Electron 真机（Playwright `_electron`，1440×900）
 
@@ -168,6 +179,7 @@ scripts/build-electron.sh --install
 - `scripts/qa-final-docs-shots.mjs`：文档截图
 - `scripts/qa-dark-scene-e2e.mjs`：暗面场景图端到端（两次真实 mflux 生成、图库/大图、明暗切换、设置页、1180×760）
 - `scripts/qa-dark-scene-regression.mjs`：重启图库、R18 关闭门禁、设置保存、消息级情景图回归
+- `scripts/qa-venice-request-modal.mjs`：Venice API 可编辑请求弹层端到端（先预览不扣费 → 取消 → Qwen Edit → WAI → 本地生成 → 消息 WAI / Lustify → 设置页）
 - `scripts/setup-image-models.sh`：下载 FLUX.2 klein 4B Q4 + 两枚 LoRA 到 App Support 并校验 SHA-256
 - `scripts/qa-all-pages.mjs`：Chrome 1440×900（可带 `NGD_SCALE=1.4`）
 - `scripts/qa-character.mjs`、`qa-shop-skills.mjs`、`qa-masters-*.mjs`、`qa-records.mjs`：页面级回归（子任务产出）
@@ -175,7 +187,7 @@ scripts/build-electron.sh --install
 
 ## 截图
 
-全 18 张截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)（配图模块三张为 1600px 宽，其余 1440×900 @2x）：
+全 20 张截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)（配图模块相关截图为 1600px 宽，其余 1440×900 @2x）：
 
 | | |
 |---|---|
@@ -186,8 +198,9 @@ scripts/build-electron.sh --install
 | [07-worldbook](./screenshots/desktop/07-worldbook.jpg) · [08-memory](./screenshots/desktop/08-memory.jpg) | 世界书 / 记忆书 |
 | [09-records](./screenshots/desktop/09-records.jpg) · [10-masters](./screenshots/desktop/10-masters.jpg) | 聊天记录 / 会长们与夜航肖像 |
 | [11-settings-general](./screenshots/desktop/11-settings-general.jpg) · [12-settings-model](./screenshots/desktop/12-settings-model.jpg) | 设置 · 协会 / 模型 |
-| [13-settings-image](./screenshots/desktop/13-settings-image.jpg) · [14-settings-data](./screenshots/desktop/14-settings-data.jpg) | 设置 · 配图与暗面（2026-12-18 更新）/ 数据 |
+| [13-settings-image](./screenshots/desktop/13-settings-image.jpg) · [14-settings-data](./screenshots/desktop/14-settings-data.jpg) | 设置 · 配图与暗面（2026-12-19 Venice 更新）/ 数据 |
 | [15-dark-rail](./screenshots/desktop/15-dark-rail.jpg) · [16-dark-gallery](./screenshots/desktop/16-dark-gallery.jpg) | 暗面右栏 · 明暗切换 / 暗面时刻相册 |
+| [17-request-preview](./screenshots/desktop/17-request-preview.jpg) · [18-request-preview-scene](./screenshots/desktop/18-request-preview-scene.jpg) | 暗面请求预览 / 消息情景请求预览（可编辑） |
 
 ## 清理与归档
 

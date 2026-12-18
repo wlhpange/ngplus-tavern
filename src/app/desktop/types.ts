@@ -129,6 +129,56 @@ export interface ImageConfig {
   apiBaseUrl: string;
   apiKey: string;
   apiModel: string;
+  veniceApiKey: string;
+  veniceModel: string;
+}
+
+export interface ImageRequestModelOption {
+  id: string;
+  label: string;
+  kind: "generate" | "edit";
+  priceUsd: number;
+  note: string;
+  promptLimit: number;
+}
+
+export interface ImageRequestReference {
+  label: string;
+  filename: string;
+  url: string;
+}
+
+/** API 模式下「生图请求预览」草稿：框里显示的就是将发送给 API 的内容（可编辑）。 */
+export interface ImageRequestDraft {
+  kind: "scene" | "dark";
+  backend: "venice" | "api";
+  prompt: string;
+  model: string;
+  models: ImageRequestModelOption[];
+  width: number;
+  height: number;
+  aspectRatio: string;
+  negativePrompt: string;
+  safeMode: boolean;
+  maxPromptChars: number;
+  reference: ImageRequestReference | null;
+  endpoint: string;
+  sourceMessageId?: string;
+  masterId?: string;
+  sessionId?: string;
+  notice?: string;
+}
+
+export interface ImageRequestEdits {
+  backend: "venice" | "api" | "mflux";
+  prompt: string;
+  model?: string;
+  width: number;
+  height: number;
+  aspectRatio?: string;
+  negativePrompt?: string;
+  safeMode?: boolean;
+  sourceMessageId?: string;
 }
 
 export interface SettingsState {

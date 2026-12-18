@@ -3,7 +3,7 @@ import type { Db } from "../db";
 import { appSettings, masters } from "../db/schema";
 import { extractScene } from "./scene";
 import { buildScenePrompt, generateImage } from "./mflux";
-import { getImageConfig } from "./config";
+import { getImageConfig, type ImageConfig } from "./config";
 import { resolveAsset, saveScene } from "../assets";
 import { parseCard } from "../cards";
 import { getRpSettings } from "../rp";
@@ -174,6 +174,18 @@ export interface SceneMessage {
   sessionId: string | null;
 }
 
+/** 请求预览框「确认生成」传入的本次覆盖项：不再重新提炼/拼风格，完全按用户看到的 prompt 发送。 */
+export interface SceneJobOptions {
+  finalPrompt?: string;
+  backend?: ImageConfig["backend"];
+  model?: string;
+  width?: number;
+  height?: number;
+  aspectRatio?: string;
+  negativePrompt?: string;
+  safeMode?: boolean;
+}
+
 /** 可注入的「实际工作」（测试用；默认走真实 mflux）。signal 用于用户取消 */
 export type SceneWork = (
   db: Db,
@@ -181,6 +193,7 @@ export type SceneWork = (
   message: SceneMessage,
   prompt: string | undefined,
   signal: AbortSignal,
+  options?: SceneJobOptions,
 ) => Promise<void>;
 
 /**
@@ -193,6 +206,7 @@ export function startSceneJob(
   message: SceneMessage,
   prompt?: string,
   work: SceneWork = runSceneWork,
+  options?: SceneJobOptions,
 ): SceneJob {
   const existing = jobs.get(message.id);
   if (existing && (existing.status === "queued" || existing.status === "running")) {
@@ -205,7 +219,7 @@ export function startSceneJob(
   pruneFinished();
 
   chain = chain
-    .then(() => execute(db, userId, message, job, prompt, work))
+    .then(() => execute(db, userId, message, job, prompt, work, options))
     .catch(() => undefined);
   return job;
 }
@@ -218,6 +232,7 @@ async function execute(
   job: SceneJob,
   prompt: string | undefined,
   work: SceneWork,
+  options?: SceneJobOptions,
 ): Promise<void> {
   const controller = controllers.get(message.id);
   const cleanup = () => {
@@ -234,7 +249,7 @@ async function execute(
   job.startedAt = Date.now();
   writeMirror(db, message.id, "running", job.startedAt);
   try {
-    await work(db, userId, message, prompt, controller.signal);
+    await work(db, userId, message, prompt, controller.signal, options);
     // 完成与取消的竞态：取消后即使 work 正常返回也不落「完成」
     if (controller.signal.aborted) {
       job.status = "cancelled";
@@ -303,22 +318,29 @@ async function runSceneWork(
   message: SceneMessage,
   prompt: string | undefined,
   signal: AbortSignal,
+  options?: SceneJobOptions,
 ): Promise<void> {
   const cfg = getImageConfig(db);
-  const context = buildSceneContext(db, userId, message);
   const adult = getRpSettings(db).enabled;
-  // 只用当前这一条回复提炼（一条回复可能含多个场景，交给提炼层挑主场景）
-  const scene =
-    prompt?.trim() ||
-    (await extractScene(
-      db,
-      message.content,
-      undefined,
-      undefined,
-      context,
-      adult,
-    ));
-  const fullPrompt = buildScenePrompt(cfg.style, scene);
+  let fullPrompt: string;
+  if (options?.finalPrompt?.trim()) {
+    // 请求预览框里用户确认过的完整 prompt：原样发送，不再二次提炼/拼风格。
+    fullPrompt = options.finalPrompt.trim();
+  } else {
+    const context = buildSceneContext(db, userId, message);
+    // 只用当前这一条回复提炼（一条回复可能含多个场景，交给提炼层挑主场景）
+    const scene =
+      prompt?.trim() ||
+      (await extractScene(
+        db,
+        message.content,
+        undefined,
+        undefined,
+        context,
+        adult,
+      ));
+    fullPrompt = buildScenePrompt(cfg.style, scene);
+  }
   const referencePaths = sessionBackgroundPaths(db, userId, message);
 
   // 用户可随时取消（abort → kill mflux 子进程）；另加 30 分钟安全超时兜底。
@@ -327,6 +349,13 @@ async function runSceneWork(
     referencePaths,
     adult,
     signal: AbortSignal.any([signal, AbortSignal.timeout(30 * 60 * 1000)]),
+    ...(options?.backend ? { backend: options.backend } : {}),
+    ...(options?.model !== undefined ? { model: options.model } : {}),
+    ...(options?.width !== undefined ? { width: options.width } : {}),
+    ...(options?.height !== undefined ? { height: options.height } : {}),
+    ...(options?.aspectRatio !== undefined ? { aspectRatio: options.aspectRatio } : {}),
+    ...(options?.negativePrompt !== undefined ? { negativePrompt: options.negativePrompt } : {}),
+    ...(options?.safeMode !== undefined ? { safeMode: options.safeMode } : {}),
   });
 
   const filename = await saveScene(message.id, bytes);

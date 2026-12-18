@@ -19,7 +19,7 @@ const SCENE_SYSTEM =
 export function buildExtractionPrompt(
   content: string,
   context?: string,
-  opts: { adult?: boolean } = {},
+  opts: { adult?: boolean; language?: "zh" | "en" } = {},
 ): string {
   const lines = [
     "把下面这一整段角色扮演回复，提炼成**一帧**用于 AI 绘画的「画面描述」。",
@@ -45,7 +45,9 @@ export function buildExtractionPrompt(
     "要求：",
     "- 只输出画面描述本身，不要台词、不要旁白、不要解释、不要引号、不要分点。",
     "- 不要出现数值、状态条、系统提示、括号里的备注。",
-    "- **整段不超过 50 个字**（中文字符计）。话越少越好，生图模型压力更小。",
+    opts.language === "en"
+      ? "- **Write the final output in English** (natural English or booru-style tags). Keep it under 420 characters (~60 words). 只写一帧。"
+      : "- **整段不超过 50 个字**（中文字符计）。话越少越好，生图模型压力更小。",
     "- 只写**一帧 / 一个瞬间**：定格里的人物在做什么。不要写连续动作、不要写情节推进、不要交代前因后果。",
     "- 在这 50 字内按主次取舍，优先保留：动作/姿势 + 表情 + 一个最有辨识度的细节（衣着状态或环境/光线）。用具体名词和动词，避免「美丽」「性感」这类空泛词。",
     "- 保留人物姓名。",
@@ -82,10 +84,13 @@ function tidy(s: string): string {
 
 /** 画面描述硬上限（字符数，中文按字计）：超出即截断，保证生图提示词足够短 */
 export const MAX_SCENE_CHARS = 50;
+/** 英文模式：给文生图 API（WAI / Lustify 等）用的提示词上限（字符数） */
+export const MAX_SCENE_CHARS_EN = 420;
 
-function capScene(s: string): string {
+function capScene(s: string, language: "zh" | "en" = "zh"): string {
   const t = s.trim();
-  return t.length <= MAX_SCENE_CHARS ? t : t.slice(0, MAX_SCENE_CHARS).trim();
+  const max = language === "en" ? MAX_SCENE_CHARS_EN : MAX_SCENE_CHARS;
+  return t.length <= max ? t : t.slice(0, max).trim();
 }
 
 /**
@@ -102,6 +107,7 @@ export async function extractScene(
   call?: SceneCall,
   context?: string,
   adult = false,
+  language: "zh" | "en" = "zh",
 ): Promise<string> {
   const raw = content.replace(/\s+/g, " ").trim();
   if (!raw) return raw;
@@ -112,9 +118,9 @@ export async function extractScene(
 
   try {
     const run = call ?? llmSceneCall(db);
-    const out = tidy(await run(buildExtractionPrompt(raw, context, { adult }), combined));
-    return out ? capScene(out) : capScene(raw);
+    const out = tidy(await run(buildExtractionPrompt(raw, context, { adult, language }), combined));
+    return out ? capScene(out, language) : capScene(raw, language);
   } catch {
-    return capScene(raw);
+    return capScene(raw, language);
   }
 }

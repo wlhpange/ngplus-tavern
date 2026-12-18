@@ -100,10 +100,12 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
   /** 校验数值字段并组装完整的 image；任何一步不合法都返回中文原因。 */
   function buildImagePayload(): { payload?: ImageConfig; error?: string } {
     const isApi = image.backend === "api";
+    const isMflux = image.backend === "mflux";
+    const isVenice = image.backend === "venice";
     const parsedSteps = Number.parseInt(stepsText, 10);
     let steps = Number.isFinite(parsedSteps) ? parsedSteps : image.steps;
-    if (!isApi) {
-      // 步数只属于本地 mflux；切到自定义 API 时隐藏的字段不参与校验。
+    if (isMflux) {
+      // 步数只属于本地 mflux；云端 / 自定义 API 时隐藏的字段不参与校验。
       if (!Number.isFinite(parsedSteps) || parsedSteps < 1 || parsedSteps > 50) {
         return { error: "步数需要是 1 到 50 之间的整数。" };
       }
@@ -115,6 +117,10 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
       if (!base) return { error: "请填写自定义生图接口的地址（到 /v1 为止）。" };
       if (!/^https?:\/\//i.test(base)) return { error: "生图接口地址需要以 http:// 或 https:// 开头。" };
       if (!next.apiModel.trim()) return { error: "请填写自定义生图接口的模型名。" };
+    }
+    if (isVenice) {
+      if (!next.veniceApiKey.trim()) return { error: "请填写 Venice API Key（可在 venice.ai/settings/api 创建）。" };
+      if (!next.veniceModel.trim()) return { error: "请选择默认 Venice 模型。" };
     }
     return { payload: next };
   }
@@ -260,6 +266,7 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
   const resolutionValue = `${image.width}x${image.height}`;
   const resolutionKnown = RESOLUTIONS.some((r) => r.key === resolutionValue);
   const isMflux = image.backend === "mflux";
+  const isVenice = image.backend === "venice";
   const actionsDisabled = busy !== null || reloading;
 
   return (
@@ -268,7 +275,7 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
         kicker="IMAGES · SIDE A + SIDE B"
         title="配图与暗面"
         tint="var(--n-aqua)"
-        lead="情景配图与暗面场景图共用同一个本地模型：FLUX.2 klein 4B Q4 + 内置 NSFW LoRA（R18 开启时自动启用）。占位的双模型已经移除；画风、分辨率与步数在这里定。"
+        lead="情景配图与暗面场景图共用同一套生图设置：本地 FLUX.2 klein 4B Q4 + 内置 NSFW LoRA（R18 自动启用），或 Venice 云端 R18 API（二次元 / 写实 / 参考图锁脸）。API 模式下每次生图都会先弹出可编辑的请求确认框。"
         right={
           <>
             <Badge tint={image.enabled ? "gold" : "muted"}>{image.enabled ? "已开启" : "已关闭"}</Badge>
@@ -284,7 +291,7 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
               checked={image.enabled}
               onChange={(next) => void toggleEnabled(next)}
               label="开启情景配图"
-              hint="开启后，酒馆里的会长消息可以配「此刻」的情景图；暗面场景图由聊天右栏的暗面卡片单独生成（共用模型）。切换立即保存。"
+              hint="开启后，酒馆里的会长消息可以配「此刻」的情景图；暗面场景图由聊天右栏的暗面卡片单独生成（共用本页后端）。切换立即保存。"
               tint="var(--n-gold)"
               disabled={actionsDisabled}
             />
@@ -297,14 +304,15 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
 
         <div className="ngd-set-formstack">
           <div className="ngd-set-grid2">
-            <Field label="生图后端" hint="本地 mflux（Apple Silicon），或你自己的 OpenAI 兼容生图接口。">
+            <Field label="生图后端" hint="本地 mflux（Apple Silicon）/ Venice API（云端 R18，约 6–10 秒、按张付费）/ 自定义 OpenAI 兼容接口。">
               <select
                 className="ngd-select"
                 value={image.backend}
-                onChange={(e) => update({ backend: e.target.value === "api" ? "api" : "mflux" })}
+                onChange={(e) => update({ backend: e.target.value === "api" ? "api" : e.target.value === "venice" ? "venice" : "mflux" })}
                 aria-label="生图后端"
               >
                 <option value="mflux">本地 mflux（Apple Silicon）</option>
+                <option value="venice">Venice API（云端 · R18 · 约 6–10 秒）</option>
                 <option value="api">自定义 API（OpenAI 兼容）</option>
               </select>
             </Field>
@@ -314,6 +322,19 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
                   <strong>{modelLabel}</strong>
                   <Badge tint="gold">已内置</Badge>
                 </div>
+              </Field>
+            ) : isVenice ? (
+              <Field label="默认 Venice 模型" hint="每次生图前的请求框里还能临时换；暗面锁脸默认用 Qwen Edit Uncensored。">
+                <select
+                  className="ngd-select"
+                  value={image.veniceModel}
+                  onChange={(e) => update({ veniceModel: e.target.value })}
+                  aria-label="Venice 默认模型"
+                >
+                  <option value="wai-Illustrious">二次元 · WAI Illustrious · $0.01/张</option>
+                  <option value="lustify-v8">写实 · Lustify v8 · $0.01/张</option>
+                  <option value="qwen-image-3">高画质 · Qwen Image 3 · $0.04/张</option>
+                </select>
               </Field>
             ) : (
               <TextInput
@@ -346,8 +367,27 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
             </div>
           ) : null}
 
+          {isVenice ? (
+            <>
+              <div className="ngd-set-grid2">
+                <TextInput
+                  label="Venice API Key"
+                  value={image.veniceApiKey}
+                  onChange={(v) => update({ veniceApiKey: v })}
+                  type="password"
+                  placeholder="VENICE_INFERENCE_KEY_…"
+                  hint="只保存在这台电脑的数据库里；仅随生图请求发给 api.venice.ai。"
+                />
+                <div className="ngd-set-placeholder" aria-hidden />
+              </div>
+              <p className="ngd-set-note">
+                在 venice.ai/settings/api 创建 Key 并充值 USD 余额（按张计费，$0.01 起）。API 模式下，无论点消息「为这一幕配图」还是暗面「生成当前暗面场景」，都会先弹出可编辑的请求框——可以改模型 / 英文 prompt / 尺寸 / safe_mode，确认后才会真正发送，也可以改用本地生成。R18 开启时默认 <code>safe_mode:false</code>（成人内容不模糊）；关闭 R18 时会强制 <code>safe_mode:true</code>。
+              </p>
+            </>
+          ) : null}
+
           <div className="ngd-set-grid2">
-            <Field label="分辨率" hint="越低越快、越省内存；也会作为自定义接口的 size 发送。">
+            <Field label="分辨率" hint="默认宽高；Venice / 自定义 API 可在生成前的请求框里临时改。">
               <select
                 className="ngd-select"
                 value={resolutionValue}
@@ -461,6 +501,9 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
           {image.backend === "api" ? (
             <span className="ngd-set-note">自定义接口按当前分辨率发送 size，不经过 mflux。</span>
           ) : null}
+          {isVenice ? (
+            <span className="ngd-set-note">Venice 按张计费、请求同步返回；每次生成前会先弹可编辑请求框。</span>
+          ) : null}
         </div>
         {error ? <Banner tone="error">{error}</Banner> : null}
       </section>
@@ -512,7 +555,9 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
         </div>
         {busy === "testImage" ? (
           <p className="ngd-set-note">
-            mflux 首次加载模型通常要 1–3 分钟，生成好会在这里出图。等不及可点「停止生图」；切换页签也会自动停止本次测试。
+            {isVenice
+              ? "Venice 测试会直接调用你已保存的默认模型（不走请求预览框），通常几秒到十几秒；按张计费。"
+              : "mflux 首次加载模型通常要 1–3 分钟，生成好会在这里出图。等不及可点「停止生图」；切换页签也会自动停止本次测试。"}
           </p>
         ) : null}
         {testResult?.kind === "ok" ? (

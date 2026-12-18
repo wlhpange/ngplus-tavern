@@ -1,5 +1,33 @@
 # 更新日志
 
+## 配图模块增补 — 2026-12-19 · Venice 云端 API + 可编辑请求预览
+
+### Venice 云端 R18 API（第三种生图后端）
+
+- 新增 **Venice API** 后端与设置：API Key（密码框、存本机 DB）、默认模型（WAI 二次元 / Lustify v8 写实 / Qwen Image 3 高画质）、后端选项；环境变量 VENICE_API_KEY / VENICE_IMAGE_MODEL。
+- 新模型（2026-12-19 实测）：wai-Illustrious 二次元 $0.01、lustify-v8 写实 $0.01、qwen-image-3 高画质 $0.04（中英文、无水印）、qwen-edit-uncensored 参考图锁脸 $0.04；文生图 6–9 秒、参考编辑 8 秒。Flux 3.1 实测 422 拒绝显式 R18，未列入。
+- **src/server/image/venice.ts**：/image/generate（safe_mode / format:webp / 可选 negative_prompt）与 /image/edit（base64 参考图、aspect_ratio、output_format:webp）；401/402/422/429/503 中文错误映射、429/500/503 重试一次、180s 超时；宽高按模型 divisor 对齐。
+- R18 默认 safe_mode:false；R18 关闭时强制 safe_mode:true；API key 不进 Git、不写日志、不在请求 JSON 里。
+
+### API 模式：可编辑请求预览 → 再次确认才发送
+
+- **当前后端为 API（Venice 或自定义 API）时**，消息「为这一幕配图」与暗面「生成当前暗面场景」第一次点击只打开 **可编辑请求框**（现在还没发送，不扣费）：
+  - 可改模型、英文 Prompt、宽/高或 aspect_ratio、negative_prompt、safe_mode；显示明面肖像参考缩略图、依据模型显示参考图会否发送；可展开「将发送的 API JSON（不含 Key）」。实时字符计数与上限校验。
+  - 底部：取消 / **改用本地生成**（用编辑后的 prompt 走 mflux，不扣费）/ **确认发送 · 生成 / 参考图编辑**（显示 ≈$0.01–0.04）。只有确认才真正调用 API。
+  - 暗面默认 **qwen-edit-uncensored** 以明面肖像锁脸；下拉切 WAI/Lustify/Qwen Image 3 自动改为文生图（不发送参考图，不再锁脸）。消息情景图默认 WAI。
+- **英文提炼**：Venice 的 WAI/Lustify 中文 prompt 会跑偏；API 预览草稿的 scene 提炼增加英文模式（默认中文不变，MAX_SCENE_CHARS_EN=420 / MAX_DARK_SCENE_CHARS_EN=420）；原文本地 mflux 路径不变。
+- 后端：/api/chat/image 与 /api/chat/dark-scenes 新增 action: preview | confirm；新增 src/server/image/request.ts（buildSceneRequestDraft / buildDarkRequestDraft / parseImageRequestEdits）与 src/app/desktop/ImageRequestModal.tsx。
+- startSceneJob / startDarkSceneJob 新增 options（finalPrompt/backend/model/width/height/aspectRatio/negativePrompt/safeMode）；预览确认过的 prompt 原样发送并入库描述；暗面 confirm 用 sourceMessageId 防对话推进后误发旧请求。
+- 本地 mflux 直出路径保留：后端为 mflux 时不弹请求框。自定义 API 只能文生图（无参考图），弹层会提示。
+- 真实数据：已把用户当前数据 backend 切至 venice、venice_model=wai-Illustrious、写入 Key（备份 /tmp/ngplus-real-db-before-venice-20261219.db）；旧 8 张暗面图/68 条消息/所有设置保留，当前会长图库 6 张正常加载。
+
+### 验证 / 构建
+
+- 单测新增 tests/server/venice.test.ts + tests/server/imageRequest.test.ts → **51 文件 / 521 条全过**，tsc 0 错。
+- 真实 Venice E2E（qa-venice-request-modal.mjs，余额 $4.76→$4.69）：预览不扣费、取消无副作用；改 prompt → Qwen Edit 8.1s/$0.04；切 WAI 6.1s/$0.01；本地生成成功（275s，波动）；消息 WAI 6.1s、Lustify 6.1s（各 $0.01），暗面图库 3 张不串；设置页 Venice 配置正确；console 0 error。
+- 文档：IMAGE-MODULE 新增 2026-12-19 增补（平台/模型/contract/限制）；README、DESKTOP-APP 同步；新增截图 17-request-preview.jpg / 18-request-preview-scene.jpg，更新 13-settings-image.jpg（共 20 张）。
+- 重新构建安装 /Applications/二周目协会.app：2.0.0 (2026121901)，535MB。
+
 ## 配图模块增补 — 2026-12-18 · 单模型 + NSFW LoRA + 暗面场景图
 
 ### 单一本地模型（取代两个占位模型）

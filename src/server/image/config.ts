@@ -17,7 +17,7 @@ import { appSettings } from "../db/schema";
 
 const KEY = {
   enabled: "image.enabled",
-  /** 生图后端：mflux（本地 MLX 命令行）| api（自定义 OpenAI 兼容生图接口） */
+  /** 生图后端：mflux（本地 MLX）| venice（Venice 云端 R18 API）| api（自定义 OpenAI 兼容） */
   backend: "image.backend",
   model: "image.model",
   quantize: "image.quantize",
@@ -34,13 +34,15 @@ const KEY = {
   apiBaseUrl: "image.api_base_url",
   apiKey: "image.api_key",
   apiModel: "image.api_model",
+  veniceApiKey: "image.venice_api_key",
+  veniceModel: "image.venice_model",
 } as const;
 
 export interface ImageConfig {
   /** 总开关 */
   enabled: boolean;
-  /** 后端：mflux = 本地 MLX；api = 自定义 OpenAI 兼容生图接口 */
-  backend: "mflux" | "api";
+  /** 后端：mflux = 本地 MLX；venice = Venice 云端（R18）；api = 自定义 OpenAI 兼容生图接口 */
+  backend: "mflux" | "api" | "venice";
   /** 模型 id（见 mflux.ts 的 MFLUX_MODELS） */
   model: string;
   /** 量化位宽：4 或 8（0 = 不量化） */
@@ -66,6 +68,9 @@ export interface ImageConfig {
   apiBaseUrl: string;
   apiKey: string;
   apiModel: string;
+  /** Venice AI：API Key（存本机）与默认文生图模型（可在每次生成前临时改） */
+  veniceApiKey: string;
+  veniceModel: string;
 }
 
 /** 锁画风的默认前缀：插画 + 电影感，跨图观感统一 */
@@ -144,6 +149,8 @@ export const DEFAULT_IMAGE_CONFIG: ImageConfig = {
   apiBaseUrl: "",
   apiKey: "",
   apiModel: "",
+  veniceApiKey: "",
+  veniceModel: "wai-Illustrious",
 };
 
 function readMap(db: Db): Map<string, string> {
@@ -201,7 +208,10 @@ export function getImageConfig(db: Db): ImageConfig {
   const nsfwLora = nsfwLoraPath();
   return {
     enabled: m.has(KEY.enabled) ? m.get(KEY.enabled) === "1" : process.env.IMAGE_ENABLED === "1",
-    backend: pick(m, KEY.backend, "IMAGE_BACKEND") === "api" ? "api" : "mflux",
+    backend: (() => {
+      const b = pick(m, KEY.backend, "IMAGE_BACKEND");
+      return b === "api" || b === "venice" ? b : "mflux";
+    })(),
     model: SINGLE_IMAGE_MODEL_ID,
     quantize: toQuantize(m.get(KEY.quantize)),
     mfluxBin: m.get(KEY.mfluxBin) ?? "",
@@ -218,12 +228,16 @@ export function getImageConfig(db: Db): ImageConfig {
     apiBaseUrl: pick(m, KEY.apiBaseUrl, "IMAGE_API_BASE_URL").trim(),
     apiKey: pick(m, KEY.apiKey, "IMAGE_API_KEY").trim(),
     apiModel: pick(m, KEY.apiModel, "IMAGE_API_MODEL").trim(),
+    veniceApiKey: pick(m, KEY.veniceApiKey, "VENICE_API_KEY").trim(),
+    veniceModel: pick(m, KEY.veniceModel, "VENICE_IMAGE_MODEL").trim() || "wai-Illustrious",
   };
 }
 
 export function setImageSettings(db: Db, patch: Partial<ImageConfig>): ImageConfig {
   if (patch.enabled !== undefined) upsert(db, KEY.enabled, patch.enabled ? "1" : "0");
-  if (patch.backend !== undefined) upsert(db, KEY.backend, patch.backend === "api" ? "api" : "mflux");
+  if (patch.backend !== undefined) {
+    upsert(db, KEY.backend, patch.backend === "api" || patch.backend === "venice" ? patch.backend : "mflux");
+  }
   if (patch.model !== undefined) upsert(db, KEY.model, patch.model.trim());
   if (patch.quantize !== undefined) upsert(db, KEY.quantize, String(patch.quantize));
   if (patch.mfluxBin !== undefined) upsert(db, KEY.mfluxBin, patch.mfluxBin.trim());
@@ -239,5 +253,7 @@ export function setImageSettings(db: Db, patch: Partial<ImageConfig>): ImageConf
   if (patch.apiBaseUrl !== undefined) upsert(db, KEY.apiBaseUrl, patch.apiBaseUrl.trim());
   if (patch.apiKey !== undefined) upsert(db, KEY.apiKey, patch.apiKey.trim());
   if (patch.apiModel !== undefined) upsert(db, KEY.apiModel, patch.apiModel.trim());
+  if (patch.veniceApiKey !== undefined) upsert(db, KEY.veniceApiKey, patch.veniceApiKey.trim());
+  if (patch.veniceModel !== undefined) upsert(db, KEY.veniceModel, patch.veniceModel.trim());
   return getImageConfig(db);
 }

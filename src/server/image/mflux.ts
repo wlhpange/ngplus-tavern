@@ -11,6 +11,7 @@ import {
   type ImageConfig,
 } from "./config";
 import { generateImageViaApi } from "./api";
+import { DEFAULT_VENICE_MODEL_ID, generateVeniceImage } from "./venice";
 
 /**
  * 本地生图客户端：mflux（MLX 原生，Apple Silicon）。
@@ -241,6 +242,18 @@ export interface GenerateInput {
   /** R18 已开启：挂内置 NSFW LoRA（SFW 不挂） */
   adult?: boolean;
   signal?: AbortSignal;
+  /** 请求预览框确认后：显式选择后端（不改动已保存设置） */
+  backend?: ImageConfig["backend"];
+  /** Venice / 自定义 API 的模型覆盖 */
+  model?: string;
+  /** 本次生成的宽高（覆盖设置） */
+  width?: number;
+  height?: number;
+  /** Venice 参考图编辑的画幅 */
+  aspectRatio?: string;
+  negativePrompt?: string;
+  /** Venice safe_mode：true=模糊成人内容；false=不模糊（R18 默认） */
+  safeMode?: boolean;
 }
 
 /** 首次运行要下模型（约 15GB），给足超时 */
@@ -260,12 +273,50 @@ export async function generateImage(
     | "apiBaseUrl"
     | "apiKey"
     | "apiModel"
-  > & { loraPath?: string; loraScale?: number; loraModel?: string; loraTrigger?: string },
+  > & {
+    loraPath?: string;
+    loraScale?: number;
+    loraModel?: string;
+    loraTrigger?: string;
+    veniceApiKey?: string;
+    veniceModel?: string;
+  },
   input: GenerateInput,
 ): Promise<Buffer> {
+  const backend = input.backend ?? cfg.backend;
   // 自定义生图接口：直接走 OpenAI 兼容后端，语义与本地 mflux 无关
-  if (cfg.backend === "api") {
-    return generateImageViaApi(cfg, { prompt: input.prompt, signal: input.signal });
+  if (backend === "api") {
+    return generateImageViaApi(
+      {
+        ...cfg,
+        apiModel: input.model ?? cfg.apiModel,
+        width: input.width ?? cfg.width,
+        height: input.height ?? cfg.height,
+      },
+      { prompt: input.prompt, signal: input.signal },
+    );
+  }
+  // Venice API：文生图 / 参考图编辑（模型决定走哪个端点）
+  if (backend === "venice") {
+    return generateVeniceImage(
+      {
+        veniceApiKey: cfg.veniceApiKey ?? "",
+        veniceModel: cfg.veniceModel ?? DEFAULT_VENICE_MODEL_ID,
+        width: cfg.width,
+        height: cfg.height,
+      },
+      {
+        prompt: input.prompt,
+        model: input.model,
+        width: input.width,
+        height: input.height,
+        aspectRatio: input.aspectRatio,
+        negativePrompt: input.negativePrompt,
+        safeMode: input.safeMode ?? !input.adult,
+        referencePaths: input.referencePaths,
+        signal: input.signal,
+      },
+    );
   }
   const def = modelDef(cfg.model);
   const useRefs = def.supportsRefs !== false && (input.referencePaths?.length ?? 0) > 0;

@@ -663,3 +663,4 @@
 .ngd-set-bakedlora-row p { margin-top: 4px; font-size: calc(11px * var(--ui-scale)); color: var(--n-muted); }
 .ngd-set-bakedlora-row > span { display: block; margin-top: 2px; font-family: var(--n-mono); font-size: calc(8.5px * var(--ui-scale)); line-height: 1.5; color: var(--n-faint); }
 .ngd-set-readonly { display: flex; align-items: center; height: 34px; padding: 0 11px; border: 1px dashed var(--n-line); border-radius: 9px; font-family: var(--n-mono); font-size: calc(10px * var(--ui-scale)); color: var(--n-muted); }
+.ngd-set-note code { padding: 1px 4px; border-radius: 4px; background: rgba(255, 255, 255, 0.06); font-family: var(--n-mono); font-size: 0.92em; color: var(--n-aqua); }

@@ -8,6 +8,7 @@ import { buildScenePrompt, generateImage, ImageBackendError } from "@/server/ima
 import { assetUrl, saveScene, sceneFilename } from "@/server/assets";
 import { getSceneJob, startSceneJob, cancelSceneJob } from "@/server/image/jobs";
 import { getRpSettings } from "@/server/rp";
+import { buildSceneRequestDraft, parseImageRequestEdits } from "@/server/image/request";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,7 @@ export async function POST(req: NextRequest) {
     messageId?: string;
     prompt?: string;
     action?: string;
+    request?: unknown;
   } | null;
 
   const { db, userId } = bootstrap();
@@ -70,6 +72,61 @@ export async function POST(req: NextRequest) {
     .where(and(eq(chatLog.id, messageId), eq(chatLog.userId, userId)))
     .get();
   if (!msg) return NextResponse.json({ error: "找不到这条消息" }, { status: 404 });
+
+  // API 模式：第一步只「预览可编辑请求」，不发送任何生图请求。
+  if (body?.action === "preview") {
+    if (cfg.backend === "mflux") {
+      return NextResponse.json({ error: "当前是本地生图后端，直接生成即可。" }, { status: 400 });
+    }
+    try {
+      const draft = await buildSceneRequestDraft(db, userId, {
+        id: msg.id,
+        content: msg.content,
+        masterId: msg.masterId,
+        sessionId: msg.sessionId,
+      });
+      return NextResponse.json({ ok: true, draft });
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : "没能准备生图请求。" }, { status: 400 });
+    }
+  }
+
+  // API 模式：用户在弹层里改完并再次点击「生成」后，才真正启动任务。
+  if (body?.action === "confirm") {
+    const parsed = parseImageRequestEdits(body.request, {
+      allowVeniceEdit: false,
+      hasReference: false,
+      rpEnabled: getRpSettings(db).enabled,
+      defaultWidth: cfg.width,
+      defaultHeight: cfg.height,
+    });
+    if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+    const v = parsed.value;
+    if (v.backend === "venice" && !cfg.veniceApiKey.trim()) {
+      return NextResponse.json({ error: "还没填 Venice API Key。到「设置 → 配图与暗面」填写。" }, { status: 400 });
+    }
+    if (v.backend === "api" && (!cfg.apiBaseUrl.trim() || !v.model)) {
+      return NextResponse.json({ error: "自定义 API 还没填接口地址或模型名。" }, { status: 400 });
+    }
+    const job = startSceneJob(
+      db,
+      userId,
+      { id: msg.id, content: msg.content, masterId: msg.masterId, sessionId: msg.sessionId },
+      undefined,
+      undefined,
+      {
+        finalPrompt: v.prompt,
+        backend: v.backend,
+        model: v.model,
+        width: v.width,
+        height: v.height,
+        aspectRatio: v.aspectRatio,
+        negativePrompt: v.negativePrompt,
+        safeMode: v.safeMode,
+      },
+    );
+    return NextResponse.json({ ok: true, status: job.status, startedAt: job.startedAt });
+  }
 
   const job = startSceneJob(
     db,

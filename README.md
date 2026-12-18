@@ -96,7 +96,7 @@
 - Node.js **22+**
 - pnpm（`npm i -g pnpm`）或 npm
 - 一个 OpenAI 兼容的 API（DeepSeek / OpenCode Go / 你自己的服务）
-- 生图：内置单一本地模型 FLUX.2 klein 4B Q4 + NSFW LoRA（Apple Silicon / mflux，16GB 可跑），或自定义 OpenAI 兼容生图接口
+- 生图：本地 FLUX.2 klein 4B Q4 + NSFW LoRA（mflux，16GB 可跑）、**Venice 云端 R18 API（按张付费，约 6–10 秒）**，或自定义 OpenAI 兼容生图接口
 - macOS 桌面版构建：macOS 14+ / arm64（Electron 45 作为 devDependency 安装）
 
 ## 安装与启动（Web / PWA）
@@ -129,7 +129,7 @@ pnpm dev
 - **DeepSeek 官方 / OpenCode Go**：在 `.env.local` 里填对应 Key（见 `.env.example`）。
 - 填完点「测试连接」。
 
-生图在「设置 → 配图与暗面」：后端选「本地 mflux」或「自定义 API」，按需填地址 / 模型 / Key。**生图不需要开端口**，mflux 是本机命令。
+生图在「设置 → 配图与暗面」：后端选「本地 mflux」「Venice API」或「自定义 API」，按需填地址 / 模型 / Key。**生图不需要开端口**，mflux 是本机命令；Venice 是按张计费的第三方 R18 API。
 
 ## 使用指南
 
@@ -155,7 +155,32 @@ pnpm dev
 
 ## 生图（可选）
 
-**本机只有一套配图模型（2026-12-18）**：FLUX.2 klein 4B · Q4（mflux 预量化，4 步）＋ 内置两枚 LoRA：
+### Venice 云端 R18 API（2026-12-19，推荐）
+
+设置 →「配图与暗面」→ 生图后端选 **Venice API**，填 API Key（存本机，只在请求时发到 `api.venice.ai`）。API 支持成人内容；按张预付，不用订阅。实测 6–9 秒/张，比本机 mflux 快 15 倍以上：
+
+| 模型（每次生成前可临时换） | 用途 | 价格 | 实测 |
+|---|---|---|---|
+| `wai-Illustrious` | 二次元 / 动漫 | $0.01/张 | 5–8 秒 |
+| `lustify-v8` | 写实 | $0.01/张 | 5–8 秒 |
+| `qwen-image-3` | 高画质（中英文皆可，无 Venice 水印） | $0.04/张 | 7–10 秒 |
+| `qwen-edit-uncensored` | **以明面肖像为参考图锁脸**、按当前场景重绘 | $0.04/次 | 7–10 秒 |
+
+**API 模式的核心：点生图不会立刻发送。** 无论点聊天消息「为这一幕配图」还是暗面「生成当前暗面场景」，都会先弹出 **可编辑请求框**（就是发给 API 的内容）：
+
+- 可改模型、英文 Prompt、宽高 / 画幅（`aspect_ratio`）、负面提示词、`safe_mode`；参考图编辑会显示明面肖像缩略图。
+- 框内可展开「查看将发送的 API JSON」；**这时还没发送、不会扣费**。
+- 再次点 **「确认发送 · 生成」** 才真正调 API（按钮上会显示约 $0.01–$0.04）；点 **「改用本地生成」** 则用当前 prompt 走本机 mflux。
+- 暗面默认 `qwen-edit-uncensored` 锁脸；换成 WAI/Lustify/Qwen Image 3 会改走文生图（不发送参考图、不再锁脸）。
+- R18 开启时默认 `safe_mode:false`；关闭 R18 时会强制 `safe_mode:true`（打码）。
+- `wai-Illustrious` / `lustify-v8` 对中文提示词理解差（会跑偏），API 预览框里的提示词默认已生成为**英文**；`qwen-image-3` 中英文都可以。WAI/Lustify 输出左下角带小 `Venice` 水印，Qwen 系列实测无水印。Flux 3.1 实测会 422 拒绝显式 R18，未列入选项。
+- 失败会显示原因：402 余额 / 额度不足、422 内容政策（通常不扣费）、429/503 可重试。余额在 `venice.ai/settings/api` 充值。
+
+详细选型与实测见 [docs/IMAGE-MODULE.md](./docs/IMAGE-MODULE.md)。
+
+### 本机模型（离线 / 免费备选）
+
+**本地只有一套配图模型（2026-12-18）**：FLUX.2 klein 4B · Q4（mflux 预量化，4 步）＋ 内置两枚 LoRA：
 
 - **NSFW LoRA**：Party Time – Female Nudity · Klein 4B v2.1，权重 0.65；**只在 R18 开启（或暗面场景图）时挂载**。
 - **Anatomy Fixer**：Klein Anatomy / Quality Fixer · 4B，权重 2.0；始终挂载，修肢体与细节。
@@ -164,25 +189,26 @@ pnpm dev
 
 ### 情景配图（消息级）
 
-「设置 → 配图与暗面 → 开启情景配图」后，聊天里每条会长消息下出现「给这一幕配图」，点一下后台生成，好了挂在消息下；关掉开关按钮就不出现。
+「设置 → 配图与暗面 → 开启情景配图」后，聊天里每条会长消息下出现「为这一幕配图」。本地后端点一下直接生成；**API 后端先弹可编辑请求框，确认后才会发送**，好了挂在消息下；关掉开关按钮就不出现。
 
-- 本机 mflux：Apple Silicon；首次加载模型约 1–2 分钟，界面会显示已用秒数；`--low-ram` 适配 16GB 内存。
+- 本机 mflux：Apple Silicon；首次加载模型约 2–5 分钟（实测 111–275 秒，随内存波动），界面会显示已用秒数；`--low-ram` 适配 16GB 内存。
 - 自定义 API：请求 `{地址}/images/generations`，兼容 b64 和 url 返回。
 - 生图和文字模型会抢内存，别同时猛跑；分辨率调小更稳。
 
 ### 暗面场景图（独立功能）
 
 - 先开启 R18，并在「会长」里为该会长设好 **暗面肖像**；聊天右栏 hero 下方切到 **暗面**。
-- 右栏出现「暗面时刻 · SIDE B」：点「生成当前暗面场景」→ 文字模型把**当前最新一幕**改写成严格的一帧画面描述（R18 如实写、不审查；不写固定外貌，发色/脸以**明面肖像**为准）→ 本地 FLUX.2 klein 4B edit 以明面肖像为参考出图 → 永久保存进该会长的暗面相册。
+- 右栏出现「暗面时刻 · SIDE B」：点「生成当前暗面场景」→ 文字模型把**当前最新一幕**改写成严格的一帧画面描述（R18 如实写、不审查；不写固定外貌，发色/脸以**明面肖像**为准）→ API 后端会先弹可编辑请求框（默认 Qwen Edit 锁脸）；确认后出图（本地后端直接 mflux edit）→ 永久保存进该会长的暗面相册。
 - **每点一次生成一张、只增不覆盖**；「查看全部 N 张」可看网格、大图与当时的场景描述，按会长跨会话聚合。
 - 它和消息级「给这一幕配图」完全独立：独立按钮、独立表、独立路由、文件在 `data/dark-scenes/`（消息情景图在 `data/scenes/`）。
 - 最新一条不是会长回复时会拒绝（先等这一轮回复落定）；R18 关闭时暗面开关禁用、API 拒绝。
-- 首次生成约 1–2 分钟（本机 M4 16GB 实测 111–114 秒）。详细选型/实测/限制见 [docs/IMAGE-MODULE.md](./docs/IMAGE-MODULE.md)。
+- 耗时：Venice 参考图编辑约 8 秒；本机 M4 16GB 实测 111–275 秒。详细选型/实测/限制见 [docs/IMAGE-MODULE.md](./docs/IMAGE-MODULE.md)。
 
 ## 数据与备份
 
 - **桌面版**：`~/Library/Application Support/NgPlusGuild/data/`（`ngplus.db` 与 `avatars/`、`scenes/`、`dark-scenes/`、`backgrounds/`），同级还有 `env.local`。备份整个目录；设置 →「数据与备份」可直接打开。
 - 配图模型与 LoRA 在同级的 `NgPlusGuild/models/`（约 5GB，不在 `data/` 里）；备份后可在新机运行 `scripts/setup-image-models.sh` 重新下载。
+- API Key（Venice / 自定义生图接口）保存在 `data/ngplus.db` 的本机设置里；备份 DB 会包含这些密钥，请妥善保管。
 - **Web 版**：`data/` 目录，结构相同。
 
 新上传的头像 / 背景 / 配图会自动压到合适尺寸并转 WebP；老图可以跑一次
@@ -192,7 +218,8 @@ pnpm dev
 
 - **会长不说话**：模型没配好或 Key 没填，去「设置 → 模型与渠道」测试连接。
 - **测试连接超时 / 显存不足**：本地模型可能还在加载，或和生图抢显存；稍等、调小上下文/分辨率再试。
-- **生图没反应**：先确认模型已就位（`scripts/setup-image-models.sh`；在 `~/Library/Application Support/NgPlusGuild/models/`）；mflux 首次加载慢，等一两分钟；别重复点，可以点「停止」。
+- **生图没反应**：API 模式先看有没有弹出可编辑请求框——要点「确认发送 · 生成」才会真正调用 API；「改用本地生成」才会走 mflux。本地模式确认模型已就位（`scripts/setup-image-models.sh`）；mflux 首次加载慢，等数分钟；别重复点，可以点「停止」。
+- **Venice 报错**：`402` 余额 / Key 消费上限不足 → 到 venice.ai/settings/api 充值或调高限额；`422` 是模型内容政策拒绝（通常会退回本次费用），换模型（如 Qwen Image 3）或改 prompt；`401` 检查 API Key。
 - **暗面按钮是灰的**：需要先在「设置 → 协会」开启 R18，并在「会长 → 肖像」给该会长上传暗面肖像。
 - **R18 开关找不到**：桌面版在 设置 → 协会 → R18 内容；Web 版在设置页连点标题区 5 下。
 - **换机/换环境**：桌面版复制 `~/Library/Application Support/NgPlusGuild/`（至少 `data/` 与 `env.local`）；Web 版 `pnpm install && pnpm db:migrate`，把 `data/` 带过去即可。

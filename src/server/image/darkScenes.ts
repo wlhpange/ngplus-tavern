@@ -5,7 +5,7 @@ import type { Db } from "../db";
 import { chatLog, chatSessions, masterDarkImages, masters } from "../db/schema";
 import { deleteAsset, resolveAsset, saveAsset } from "../assets";
 import { modelFromDb } from "../modelConfig";
-import { getImageConfig } from "./config";
+import { getImageConfig, type ImageConfig } from "./config";
 import { buildScenePrompt, generateImage } from "./mflux";
 import { buildSceneContext, enqueueImageWork } from "./jobs";
 
@@ -20,6 +20,8 @@ import { buildSceneContext, enqueueImageWork } from "./jobs";
  */
 
 export const MAX_DARK_SCENE_CHARS = 140;
+/** 英文模式（API 预览框）：给 WAI/Lustify/Qwen Edit 用的场景描述上限 */
+export const MAX_DARK_SCENE_CHARS_EN = 420;
 
 type DarkSceneCall = (prompt: string, signal: AbortSignal) => Promise<string>;
 
@@ -38,9 +40,10 @@ function tidy(s: string): string {
   return s.trim().replace(/^["“”'‘’\s]+|["“”'‘’\s]+$/g, "");
 }
 
-function capScene(s: string): string {
+function capScene(s: string, language: "zh" | "en" = "zh"): string {
   const t = s.trim();
-  return t.length <= MAX_DARK_SCENE_CHARS ? t : t.slice(0, MAX_DARK_SCENE_CHARS).trim();
+  const max = language === "en" ? MAX_DARK_SCENE_CHARS_EN : MAX_DARK_SCENE_CHARS;
+  return t.length <= max ? t : t.slice(0, max).trim();
 }
 
 /**
@@ -49,7 +52,7 @@ function capScene(s: string): string {
  */
 export function buildDarkSceneExtractionPrompt(
   content: string,
-  opts: { context?: string; recent?: string; masterName?: string; adult?: boolean } = {},
+  opts: { context?: string; recent?: string; masterName?: string; adult?: boolean; language?: "zh" | "en" } = {},
 ): string {
   const adult = opts.adult !== false;
   const lines = [
@@ -75,7 +78,9 @@ export function buildDarkSceneExtractionPrompt(
     "必须严格依据当前这一幕里已经写到的内容：角色、动作、姿势、衣物状态、场所、光线都要和正文一致；正文里没有的元素不要凭空添加。",
     "不要在画面描述里另写发色、发型、瞳色、体型等固定外貌——这些一律以明面肖像参考图为准；除非当前剧情明确改变了它们（例如淋湿、染发、换装、伤痕），才描述变化后的状态。",
     "只输出画面描述本身：不要台词、不要旁白、不要心理活动、不要数值/状态/系统提示、不要解释、不要引号、不要分点。用具体名词和动词。",
-    `**整段不超过 ${MAX_DARK_SCENE_CHARS} 个字**（中文字符计），只写一帧。`,
+    opts.language === "en"
+      ? "**Write the final output in English** (natural English or booru-style tags); keep it under 420 characters (~70 words), 只写一帧。"
+      : `**整段不超过 ${MAX_DARK_SCENE_CHARS} 个字**（中文字符计），只写一帧。`,
   );
   if (adult) {
     lines.push(
@@ -121,6 +126,7 @@ export async function extractDarkScene(
     recent?: string;
     masterName?: string;
     adult?: boolean;
+    language?: "zh" | "en";
     signal?: AbortSignal;
     call?: DarkSceneCall;
   } = {},
@@ -134,9 +140,9 @@ export async function extractDarkScene(
     const run = opts.call ?? llmDarkSceneCall(db);
     const prompt = buildDarkSceneExtractionPrompt(raw, opts);
     const out = tidy(await run(prompt, combined));
-    return out ? capScene(out) : capScene(raw);
+    return out ? capScene(out, opts.language ?? "zh") : capScene(raw, opts.language ?? "zh");
   } catch {
-    return capScene(raw);
+    return capScene(raw, opts.language ?? "zh");
   }
 }
 
@@ -296,6 +302,18 @@ export function __resetDarkSceneJobs(): void {
 
 export type DarkSceneWork = (source: DarkSceneSource, db: Db, userId: string, signal: AbortSignal) => Promise<void>;
 
+/** 请求预览框「确认生成」传入的本次覆盖项。 */
+export interface DarkSceneJobOptions {
+  finalPrompt?: string;
+  backend?: ImageConfig["backend"];
+  model?: string;
+  width?: number;
+  height?: number;
+  aspectRatio?: string;
+  negativePrompt?: string;
+  safeMode?: boolean;
+}
+
 /**
  * 启动一次暗面场景图生成：立即返回任务，实际工作排进共享串行链。
  * 同会长已有 queued/running 任务时返回同一个任务（幂等，不会重复烧 GPU）。
@@ -305,7 +323,8 @@ export function startDarkSceneJob(
   userId: string,
   masterId: string,
   sessionId?: string | null,
-  work: DarkSceneWork = runDarkSceneWork,
+  work?: DarkSceneWork,
+  options?: DarkSceneJobOptions,
 ): DarkSceneJob {
   const activeId = activeByMaster.get(masterId);
   if (activeId) {
@@ -315,6 +334,8 @@ export function startDarkSceneJob(
     }
   }
   const source = prepareDarkSceneSource(db, userId, masterId, sessionId);
+  const actualWork: DarkSceneWork =
+    work ?? ((src, d, uid, signal) => runDarkSceneWork(src, d, uid, signal, options));
   const job: DarkSceneJob = {
     id: "dark_" + randomUUID(),
     masterId,
@@ -333,7 +354,7 @@ export function startDarkSceneJob(
     job.startedAt = Date.now();
     const controller = new AbortController();
     try {
-      await work(source, db, userId, controller.signal);
+      await actualWork(source, db, userId, controller.signal);
       job.status = "done";
       job.finishedAt = Date.now();
     } catch (e) {
@@ -353,29 +374,46 @@ async function runDarkSceneWork(
   db: Db,
   userId: string,
   signal: AbortSignal,
+  options?: DarkSceneJobOptions,
 ): Promise<void> {
   const cfg = getImageConfig(db);
-  const context = buildSceneContext(db, userId, {
-    masterId: source.master.id,
-    content: source.sourceContent,
-  });
-  const scene = await extractDarkScene(db, source.sourceContent, {
-    context,
-    recent: source.recent,
-    masterName: source.master.name,
-    adult: true,
-    signal,
-  });
-  if (!scene) throw new Error("当前场景提炼为空，稍后再试。");
   const referencePaths = darkSceneReferencePaths(source.master);
-  const fullPrompt = referencePaths.length > 0
-    ? buildDarkScenePrompt(cfg.style, scene)
-    : buildScenePrompt(cfg.style, scene);
+  let fullPrompt: string;
+  let recordPrompt: string;
+  if (options?.finalPrompt?.trim()) {
+    // 请求预览框中用户确认过的完整 prompt：原样发送，不再二次提炼。
+    fullPrompt = options.finalPrompt.trim();
+    recordPrompt = fullPrompt;
+  } else {
+    const context = buildSceneContext(db, userId, {
+      masterId: source.master.id,
+      content: source.sourceContent,
+    });
+    const scene = await extractDarkScene(db, source.sourceContent, {
+      context,
+      recent: source.recent,
+      masterName: source.master.name,
+      adult: true,
+      signal,
+    });
+    if (!scene) throw new Error("当前场景提炼为空，稍后再试。");
+    fullPrompt = referencePaths.length > 0
+      ? buildDarkScenePrompt(cfg.style, scene)
+      : buildScenePrompt(cfg.style, scene);
+    recordPrompt = scene;
+  }
   const bytes = await generateImage(cfg, {
     prompt: fullPrompt,
     referencePaths,
     adult: true,
     signal: AbortSignal.any([signal, AbortSignal.timeout(30 * 60 * 1000)]),
+    ...(options?.backend ? { backend: options.backend } : {}),
+    ...(options?.model !== undefined ? { model: options.model } : {}),
+    ...(options?.width !== undefined ? { width: options.width } : {}),
+    ...(options?.height !== undefined ? { height: options.height } : {}),
+    ...(options?.aspectRatio !== undefined ? { aspectRatio: options.aspectRatio } : {}),
+    ...(options?.negativePrompt !== undefined ? { negativePrompt: options.negativePrompt } : {}),
+    ...(options?.safeMode !== undefined ? { safeMode: options.safeMode } : {}),
   });
   const filename = await saveAsset("dark", bytes);
   const id = randomUUID();
@@ -388,7 +426,7 @@ async function runDarkSceneWork(
         sessionId: source.sessionId,
         sourceMessageId: source.sourceMessageId,
         filename,
-        prompt: scene,
+        prompt: recordPrompt,
         createdAt: Date.now(),
       })
       .run();

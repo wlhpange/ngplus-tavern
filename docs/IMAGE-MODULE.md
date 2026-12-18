@@ -1,10 +1,94 @@
-# 配图模块 · 单模型 + 暗面场景图（2026-12-18）
+# 配图模块 · 本地单模型 + Venice API + 暗面场景图（2026-12-18 / 12-19）
 
 本轮按验收要求完成配图模块：**只保留一个本地模型**（带 NSFW LoRA），并在聊天右栏加入 **明面 / 暗面自由切换** 与独立的 **暗面场景图库**。
 
 ![暗面右栏](screenshots/desktop/15-dark-rail.jpg)
 
 > 更多截图：[16-dark-gallery.jpg](screenshots/desktop/16-dark-gallery.jpg) · [13-settings-image.jpg](screenshots/desktop/13-settings-image.jpg)
+
+## 0. 2026-12-19 增补：Venice 云端 R18 API + 可编辑请求预览
+
+本地 FLUX.2 klein 4B Q4 实测要 111–275 秒/张，4B 画质也有限；按用户要求接入第三方 **Venice AI** 云端 API（明确支持成人内容，按张付费），并改成「API 模式先弹可编辑请求框，二次确认才发送」。
+
+![暗面请求预览](screenshots/desktop/17-request-preview.jpg)
+
+> 更多截图：[18-request-preview-scene.jpg](screenshots/desktop/18-request-preview-scene.jpg) · [13-settings-image.jpg](screenshots/desktop/13-settings-image.jpg)（Venice 设置）
+
+### 0.1 平台与模型（2026-12-19 实测）
+
+Venice 文档明确：不模糊的成人输出对所有 API 用户开放，无需 Pro；API 按张从账户 USD 余额扣费（充值可用卡/加密货币）；文生图 /image/generate 同步返回；带参考图的编辑走 /image/edit（无 OpenAI 兼容 edit 端点）；新 Key 的 safeMode 默认 false，请求仍显式传 safe_mode。
+
+| 模型 | 类别 | 价格 | 实测 | 说明 |
+|---|---|---:|---|---|
+| wai-Illustrious | 二次元 generate | $0.01/张 | 5–8s | 官方说明 including adult content，uncensored:true，Private；**英文 prompt 效果很好，中文会跑偏**；左下带小 Venice 水印 |
+| lustify-v8 | 写实 generate | $0.01/张 | 5–8s | 写实成人向，uncensored:true / most_uncensored，Private；英文 prompt；带 Venice 水印 |
+| qwen-image-3 | 高画质 generate | $0.04/张 | 7–10s | 中文/英文皆可；实测中文/英文、NSFW 成功，**无水印**；metadata uncensored:true |
+| qwen-edit-uncensored | 参考图 edit | $0.04/次 | 7–10s | 官方唯一明确「无审查编辑器」；以明面肖像为 image，base64 发送，按当前场景重绘并保持脸/蓝发/画风；无水印 |
+
+- **Flux 3.1（$0.04）实测被 422 拒绝显式 R18**（credits 已退），因此不放进选项，避免点了才失败。Qwen Image 3 和 Qwen Edit Uncensored 都实测可 NSFW。
+- 其他候选（AI Horde 免费但队列/画质不稳；NovelAI/自建 GPU）暂未接。
+- 文档：<https://docs.venice.ai/guides/media/image-generation> · <https://docs.venice.ai/guides/media/image-editing> · <https://docs.venice.ai/models/wai-illustrious> · <https://docs.venice.ai/models/lustify-v8> · <https://docs.venice.ai/models/qwen-image-3> · <https://docs.venice.ai/models/qwen-edit-uncensored>
+
+### 0.2 后端接入
+
+- 设置 → 配图与暗面 → 生图后端 → **Venice API**（第三个选项，和「本地 mflux / 自定义 API」并列）。填 **Venice API Key**（密码框，仅存本机 DB）与默认模型（WAI/Lustify/Qwen Image 3）；image.veniceApiKey / image.veniceModel / image.backend=venice 存 app_settings。也可用环境变量 VENICE_API_KEY / VENICE_IMAGE_MODEL / IMAGE_BACKEND=venice。
+- 新模块 **src/server/image/venice.ts**：
+  - generateVeniceImage(cfg, input)：模型决定端点。generate → POST {base}/image/generate（model/prompt/width/height/safe_mode/format:webp + 可选 negative_prompt）；edit → POST {base}/image/edit（model/prompt/image(base64)/aspect_ratio/safe_mode/output_format:webp，响应原始字节）。
+  - WAI 宽高需 16 的倍数、Lustify 8 的倍数、Qwen3 1；snapVeniceSize 自动对齐；允许 256–1536。
+  - 错误映射：401 Key、402 余额/Key 消费上限、422 模型内容政策（含 credits_refunded 提示「未扣费」）、429/503→可重试；429/500/503 自动重试一次（约 0.8s）；180s 超时。
+  - safe_mode 由调用方传；R18 开启默认 false，关闭 R18 强制 true。generateImage 保持统一入口，新增 input override：backend/model/width/height/aspectRatio/negativePrompt/safeMode。
+- **src/server/image/request.ts**：草稿构造与确认校验；**src/app/desktop/ImageRequestModal.tsx**：请求预览弹层；两个入口路由新增 action: preview / confirm。
+- 密钥安全：key 存在本机 app_settings.image.venice_api_key；不进 Git；不含在发给 API 的 JSON 里；设置 API 会回传本地 UI（与现有自定义 API Key 一致）。**备份 DB 即包含 Key，注意保管。** 真实机器已把 backend 切到 venice、默认 WAI、Key 写入并备份迁移前 DB（2026-12-19）。
+
+### 0.3 API 模式：可编辑请求预览 → 二次确认
+
+**只要当前后端是 API（Venice 或自定义 API）**，无论点击消息「为这一幕配图」或暗面「生成当前暗面场景」，第一次点击都只准备草稿并弹出请求框：
+
+- 顶部 banner：「现在还没有发送，也不会扣费」——验证预览前后余额不变、无 job、无图。
+- 字段（全部实时同步到下方 JSON 预览）：
+  - **模型**：Venice 下拉——暗面有参考图时默认 qwen-edit-uncensored（参考图编辑，$0.04），还可选 WAI 二次元 / Lustify 写实 / Qwen Image 3 高画质；消息情景图默认 WAI。自定义 API 时是模型名输入框。
+  - **画面描述 Prompt**：默认由文字模型提炼（API/Venice 模式改为**英文输出**，WAI/Lustify 中文会跑偏；提示词上限按模型 1500/10000 动态显示字符数）。完全可改，改后原样发送并入库/进图库描述。
+  - **参考图**：暗面显示明面肖像缩略图 + 文件名（master.avatar，无明面才退暗面）；选 Qwen Edit 时标注「会发送」并用它做 image base64；换其他模型标注「当前模型不发送参考图，会长长相可能不一致」。
+  - **宽 / 高**（文生图，px）或 **画幅 aspect_ratio**（参考图编辑）；**负面提示词**（Venice 文生图）；**safe_mode** 勾选框（勾选=打码；R18 建议不勾）。
+  - **查看将发送的 API JSON（不含 API Key）** 内联展开，内容与 venice.ts 实际 payload 一致。
+- 按钮：**取消**（无副作用）、**改用本地生成**（backend=mflux，用当前编辑后的 prompt / 宽高走本机 FLUX.2 klein 4B）、**确认发送 · 生成 / 参考图编辑**（显示 ≈$0.01–0.04）。只有这个按钮会发出 API 请求。
+- 暗面 confirm 会带 sourceMessageId；如果预览后对话又新增了消息，409 提示重新打开确认框。
+- 自定义 API：只能文生图（无参考图编辑）；草稿会提示「不支持参考图编辑」。仍然享受可编辑请求框与「改用本地生成」。
+- 后端枚举：backend=venice（Venice）、api（自定义 OpenAI 兼容）、mflux（本地直出，不弹预览框，行为同 12-18 版）。在弹层点「改用本地生成」时传 backend:mflux，server 用同一串行队列执行 local mflux。
+
+### 0.4 API contract（新增）
+
+- POST /api/chat/image：{action:"preview", messageId} → {ok, draft}（不创建 job）；{action:"confirm", messageId, request} → {ok, status, startedAt}（验证后启动原 scene job）。
+- POST /api/chat/dark-scenes：{action:"preview", masterId, sessionId} → {ok, draft}；{action:"confirm", masterId, sessionId, request} → {ok, job}；对 sourceMessageId 做 staleness 检查（409）。
+- request = {backend, prompt, model?, width, height, aspectRatio?, negativePrompt?, safeMode?, sourceMessageId?}；服务端 parseImageRequestEdits 校验 prompt 非空/长度、模型白名单、参考编辑仅暗面且有参考图、宽高 256–1536/倍数、R18 关闭强制 safeMode=true。
+- startSceneJob(..., options?) / startDarkSceneJob(..., options?) 新增 options：finalPrompt, backend, model, width, height, aspectRatio, negativePrompt, safeMode；finalPrompt 出现过则不再提取/不再拼风格；暗面图库 master_dark_images.prompt 记录确认后的完整 prompt（旧图仍是短场景描述）。
+- 设置接口：image.backend 可为 venice；新增 image.veniceApiKey、image.veniceModel。
+
+### 0.5 实测 / 验收（2026-12-19）
+
+- 单测：新增 tests/server/venice.test.ts（12 条）+ tests/server/imageRequest.test.ts（8 条）→ 全量 **51 文件 / 521 条**全过；tsc --noEmit 0 错。
+- 安装版 E2E（scripts/qa-venice-request-modal.mjs，QA 副本，真实 Venice，余额 $4.76→$4.69）：
+  - 预览框出现（默认 Qwen Edit、明面参考、英文场景、safe_mode checkbox 未勾、JSON safe_mode:false）；**预览前后余额不变，图库 0、无 job**；取消后仍 0 张。
+  - 改 prompt 追加 A faint smile… → 确认 → Qwen Edit **8.1s** 出图 1 张，入库 prompt 与编辑文本一致，扣 **$0.04**。
+  - 弹层切 wai-Illustrious → 参考图标为不使用、出现宽高字段 → 确认 **6.1s** 出第 2 张（新文件），扣 **$0.01**。
+  - 弹层点「改用本地生成」→ 本地 mflux 成功出第 3 张（本次 275s，系统波动；前几轮 111–114s），不扣费。
+  - 消息「为这一幕配图」→ 弹框（无参考图、默认 WAI、英文）→ 确认 **6.1s** 出图；另一条换 Lustify → **6.1s** 出图；暗面图库仍 3 张，不串。
+  - 设置页：后端=venice、默认=wai-Illustrious、Key 长度 63、存在。
+  - console 0 error。
+- 真实数据冒烟（无修改生图）：backend=venice、默认 WAI、Key 已存；当前会长旧图库 6 张正常加载（另 1 位会长 2 张，共 8 张）；R18 已开；console 0 error。
+- 补充：Qwen Image 3 用弹层同款 payload（width:832,height:1216 + negative_prompt）实测 200 / 9s；NSFW 实测成功、无水印。
+- 额外验证：WAI 中文 prompt 出完全不同的黑发角色 → 因此 API 预览阶段英文提炼；WAI/Lustify 带 Venice 水印；Qwen Edit / Qwen Image 3 无水印。
+
+### 0.6 增补限制 / 注意
+
+- 网络：请求发往 api.venice.ai；参考图（明面肖像 base64）与 prompt 会离开本机。文档标注 WAI/Lustify/Qwen Edit 为 Private（不存 prompt），Qwen Image 3 为 Anonymized；仍请自行判断隐私。
+- 费用：按钮显示的是估算价（按模型官方单价），实际以 Venice 账单为准；余额不足返回 402。没有预算上限 UI；可在 venice.ai 给 Key 设消费上限。
+- 画质/风格：WAI 二次元必须英文；Lustify 写实英文；Qwen Image 3 中文可；Qwen Edit 风格跟随明面肖像（脸/发型/画风一致度高，但非 100% 复制）。暗面若想写实，需要换文生图模型牺牲锁脸，或后续加「写实 LoRA / 高质量 edit」。
+- 水印：WAI/Lustify generate 左下角有 Venice 水印（negative_prompt 未去掉）；Qwen3 / Qwen Edit 无水印。
+- 预览弹层仅 API 模式出现；本地 mflux 仍是点击后直接生成。设置页「测试生图」仍直接调用，不经过请求预览框。
+- 图片编辑接口的 aspect_ratio 可选值来自 Venice；默认 2:3。编辑不回传 base64（我们直接用 raw bytes）。
+- 本地切换时长波动很大（111–275s）；UI 文案改成「约 2–5 分钟」。
+- Key 备份提示同上；真实 DB 的旧 mflux 设置保留，可随时在设置页切回本地。
 
 ## 1. 选型结论（Apple M4 / 16GB / 82GB 可用）
 

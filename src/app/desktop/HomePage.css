@@ -278,3 +278,36 @@
 @media (max-width: 720px) {
   .ngd-darkgallery-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* ---- API 模式：生图请求可编辑预览框 ---- */
+.ngd-reqmodal { display: flex; flex-direction: column; gap: 13px; }
+.ngd-reqmodal-banner { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--n-gold-line); border-radius: 11px; background: var(--n-gold-soft); font-size: calc(11px * var(--ui-scale)); line-height: 1.65; color: var(--n-muted); }
+.ngd-reqmodal-banner strong { color: var(--n-gold); font-weight: 600; }
+.ngd-reqmodal-notice { padding: 8px 11px; border: 1px solid var(--n-line); border-radius: 9px; background: rgba(255, 255, 255, 0.02); color: var(--n-muted); font-size: calc(10.5px * var(--ui-scale)); line-height: 1.65; }
+.ngd-reqmodal-target { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 1px solid var(--n-line); border-radius: 10px; background: rgba(4, 8, 16, 0.45); }
+.ngd-reqmodal-endpoint { display: block; margin-top: 3px; font-family: var(--n-mono); font-size: calc(9.5px * var(--ui-scale)); line-height: 1.5; color: var(--n-muted); word-break: break-all; }
+.ngd-reqmodal-r18 { flex: 0 0 auto; font-family: var(--n-mono); font-size: calc(8.5px * var(--ui-scale)); letter-spacing: 0.03em; color: var(--n-rose); }
+.ngd-reqmodal-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.ngd-reqmodal-field > label, .ngd-reqmodal-fieldhead label { font-size: calc(10.5px * var(--ui-scale)); color: var(--n-gold); letter-spacing: 0.02em; }
+.ngd-reqmodal-fieldhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ngd-reqmodal-count { font-family: var(--n-mono); font-size: calc(9px * var(--ui-scale)); color: var(--n-faint); }
+.ngd-reqmodal-count.is-over { color: var(--n-danger); }
+.ngd-reqmodal-modelnote { margin-top: 2px; font-size: calc(10px * var(--ui-scale)); line-height: 1.6; color: var(--n-muted); }
+.ngd-reqmodal-prompt { width: 100%; min-height: 132px; resize: vertical; line-height: 1.75; font-size: calc(12px * var(--ui-scale)); }
+.ngd-reqmodal-neg { width: 100%; resize: vertical; line-height: 1.6; }
+.ngd-reqmodal-hint { font-size: calc(9.5px * var(--ui-scale)); line-height: 1.6; color: var(--n-faint); }
+.ngd-reqmodal-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.ngd-reqmodal-check { display: flex; align-items: flex-start; gap: 7px; font-size: calc(10.5px * var(--ui-scale)); line-height: 1.6; color: var(--n-muted); cursor: pointer; }
+.ngd-reqmodal-check input { margin-top: 3px; accent-color: var(--n-rose); }
+.ngd-reqmodal-check em { font-style: normal; color: var(--n-rose); }
+.ngd-reqmodal-ref { display: flex; align-items: center; gap: 10px; padding: 9px 11px; border: 1px solid var(--n-rose-line); border-radius: 11px; background: rgba(180, 82, 104, 0.08); }
+.ngd-reqmodal-ref.is-ignored { border-color: var(--n-line); background: rgba(255, 255, 255, 0.02); }
+.ngd-reqmodal-ref img { flex: 0 0 42px; width: 42px; height: 56px; object-fit: cover; border: 1px solid var(--n-line); border-radius: 8px; }
+.ngd-reqmodal-ref > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ngd-reqmodal-ref strong { font-size: calc(10.5px * var(--ui-scale)); font-weight: 600; color: var(--n-text); }
+.ngd-reqmodal-ref span { font-family: var(--n-mono); font-size: calc(8.5px * var(--ui-scale)); color: var(--n-faint); word-break: break-all; }
+.ngd-reqmodal-ref small { font-size: calc(9.5px * var(--ui-scale)); line-height: 1.55; color: var(--n-muted); }
+.ngd-reqmodal-json { padding: 7px 10px; border: 1px solid var(--n-line); border-radius: 9px; background: rgba(4, 8, 16, 0.35); }
+.ngd-reqmodal-json summary { font-size: calc(10px * var(--ui-scale)); color: var(--n-muted); cursor: pointer; }
+.ngd-reqmodal-json pre { margin-top: 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: var(--n-mono); font-size: calc(9px * var(--ui-scale)); line-height: 1.6; color: var(--n-aqua); }
+.ngd-reqmodal-error { padding: 8px 11px; border: 1px solid rgba(238, 141, 153, 0.32); border-radius: 9px; background: rgba(238, 141, 153, 0.07); color: var(--n-danger); font-size: calc(10.5px * var(--ui-scale)); line-height: 1.55; }

@@ -24,6 +24,8 @@ import type {
   DarkSceneImage,
   DarkSceneJob,
   HistoryResponse,
+  ImageRequestDraft,
+  ImageRequestEdits,
   Mode,
   TimelineItem,
 } from "./types";
@@ -49,6 +51,7 @@ import {
   SettlementRowWrap,
 } from "./HomeMessageParts";
 import { DarkSceneGalleryModal } from "./DarkSceneGallery";
+import { ImageRequestModal } from "./ImageRequestModal";
 
 const MODE_KEY = "ngplus.chat.mode";
 const PORTRAIT_SIDE_KEY = "ngplus.portrait.side";
@@ -126,6 +129,10 @@ export default function HomePage() {
   const [darkLoading, setDarkLoading] = useState(false);
   const [darkStarting, setDarkStarting] = useState(false);
   const [darkError, setDarkError] = useState<string | null>(null);
+  const [requestDraft, setRequestDraft] = useState<ImageRequestDraft | null>(null);
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [scenePreparing, setScenePreparing] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const bgInputRef = useRef<HTMLInputElement>(null);
@@ -169,6 +176,7 @@ export default function HomePage() {
   const portraitURL = useAlt ? altURL : normalURL;
   const darkMasterId = displayMaster?.id ?? null;
   const darkGenerating = darkJob?.status === "queued" || darkJob?.status === "running";
+  const imageBackend = ctx.settings?.image?.backend ?? "mflux";
   const affinity = ctx.intimacyLabel || "初识";
   const heroTags = (displayMaster?.tags ?? []).filter((t) => t !== "会长" && t !== "官方").slice(0, 3);
   const heroIntro = displayMaster?.selfIntro ?? "";
@@ -493,8 +501,14 @@ export default function HomePage() {
     setDarkGalleryFocus(null);
   }, [darkMasterId]);
 
+  // 切换会话 / 会长 / 模式时，关掉还没确认的请求预览（避免旧草稿发到新场景）。
+  useEffect(() => {
+    setRequestDraft(null);
+    setRequestError(null);
+  }, [mode, sessionId, darkMasterId]);
+
   const startDarkScene = useCallback(async () => {
-    if (!darkMasterId || darkGenerating || darkStarting) return;
+    if (!darkMasterId || darkGenerating || darkStarting || requestDraft) return;
     if (sending || serverPending) {
       toast("等这一轮回复落定再生成——暗面场景要严格按当前这一幕来写。", "info");
       return;
@@ -506,20 +520,38 @@ export default function HomePage() {
     setDarkStarting(true);
     setDarkError(null);
     try {
+      if (imageBackend === "mflux") {
+        // 本地后端：保持旧行为，直接开始本地 mflux 生成（不弹预览框）。
+        const res = await fetch("/api/chat/dark-scenes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ masterId: darkMasterId, sessionId }),
+        });
+        const d = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          job?: DarkSceneJob;
+          error?: string;
+        } | null;
+        if (!res.ok || !d || d.error) throw new Error(d?.error ?? "暗面场景图没有开始。");
+        setDarkJob(d.job ?? null);
+        if (d.job?.status === "error") setDarkError(d.job.error ?? "暗面场景图没有画成。");
+        else toast("正在为当前这一幕描一张暗面。", "info");
+        return;
+      }
+      // API 模式：只准备可编辑请求草稿；用户确认后才会真正发送。
       const res = await fetch("/api/chat/dark-scenes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ masterId: darkMasterId, sessionId }),
+        body: JSON.stringify({ action: "preview", masterId: darkMasterId, sessionId }),
       });
       const d = (await res.json().catch(() => null)) as {
         ok?: boolean;
-        job?: DarkSceneJob;
+        draft?: ImageRequestDraft;
         error?: string;
       } | null;
-      if (!res.ok || !d || d.error) throw new Error(d?.error ?? "暗面场景图没有开始。");
-      setDarkJob(d.job ?? null);
-      if (d.job?.status === "error") setDarkError(d.job.error ?? "暗面场景图没有画成。");
-      else toast("正在为当前这一幕描一张暗面。", "info");
+      if (!res.ok || !d || !d.ok || !d.draft) throw new Error(d?.error ?? "没能准备暗面生图请求。");
+      setRequestError(null);
+      setRequestDraft(d.draft);
     } catch (e) {
       const message = e instanceof Error && e.message ? e.message : "暗面场景图没有开始。";
       setDarkError(message);
@@ -527,7 +559,7 @@ export default function HomePage() {
     } finally {
       setDarkStarting(false);
     }
-  }, [darkMasterId, darkGenerating, darkStarting, sending, serverPending, sessionId, toast]);
+  }, [darkMasterId, darkGenerating, darkStarting, sending, serverPending, sessionId, toast, imageBackend, requestDraft]);
 
   // MARK: scroll behaviour
 
@@ -606,7 +638,31 @@ export default function HomePage() {
   // MARK: scene image generation
 
   async function generateScene(messageId: string) {
-    if (sceneBusyRef.current) return;
+    if (sceneBusyRef.current || scenePreparing) return;
+    if (imageBackend !== "mflux") {
+      // API 模式：点一下只准备可编辑的请求草稿（会调用文字模型做场景提炼，但不会调生图 API）。
+      setScenePreparing(messageId);
+      try {
+        const res = await fetch("/api/chat/image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "preview", messageId }),
+        });
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          draft?: ImageRequestDraft;
+          error?: string;
+        };
+        if (!res.ok || !d.ok || !d.draft) throw new Error(d.error ?? "没能准备生图请求。");
+        setRequestError(null);
+        setRequestDraft(d.draft);
+      } catch (e) {
+        toast(e instanceof Error && e.message ? e.message : "没能准备生图请求。", "error");
+      } finally {
+        setScenePreparing(null);
+      }
+      return;
+    }
     try {
       const res = await fetch("/api/chat/image", {
         method: "POST",
@@ -678,6 +734,60 @@ export default function HomePage() {
       setItems((prev) => (prev ?? []).filter((it) => itemKey(it) !== id));
     } catch { toast("网络不通，删除失败。", "error"); }
   }, [confirm, toast]);
+
+  const submitImageRequest = useCallback(async (edits: ImageRequestEdits) => {
+    const draft = requestDraft;
+    if (!draft || requestBusy) return;
+    setRequestBusy(true);
+    setRequestError(null);
+    try {
+      if (draft.kind === "scene") {
+        const messageId = draft.sourceMessageId;
+        if (!messageId) throw new Error("缺少消息 ID，请关闭后重试。");
+        const res = await fetch("/api/chat/image", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "confirm", messageId, request: edits }),
+        });
+        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+        if (!res.ok || !d.ok || d.error) throw new Error(d.error ?? "没能开始生图。");
+        setRequestDraft(null);
+        setSceneBusy(messageId);
+      } else {
+        const masterId = draft.masterId ?? darkMasterId;
+        if (!masterId) throw new Error("缺少会长信息，请关闭后重试。");
+        const res = await fetch("/api/chat/dark-scenes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "confirm",
+            masterId,
+            sessionId: draft.sessionId ?? sessionId,
+            request: edits,
+          }),
+        });
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          job?: DarkSceneJob;
+          error?: string;
+        };
+        if (!res.ok || !d.ok || d.error) throw new Error(d.error ?? "暗面场景图没有开始。");
+        setRequestDraft(null);
+        setDarkJob(d.job ?? null);
+        if (d.job?.status === "error") setDarkError(d.job.error ?? "暗面场景图没有画成。");
+        else toast(
+          edits.backend === "mflux"
+            ? "改用本地模型：正在描摹当前这一幕，约 2–5 分钟。"
+            : "正在为当前这一幕描一张暗面。",
+          "info",
+        );
+      }
+    } catch (e) {
+      setRequestError(e instanceof Error && e.message ? e.message : "生图请求没有发出去。");
+    } finally {
+      setRequestBusy(false);
+    }
+  }, [requestDraft, requestBusy, darkMasterId, sessionId, toast]);
 
   const handleGenerateScene = useCallback((id: string) => { void generateSceneRef.current(id); }, []);
 
@@ -813,7 +923,7 @@ export default function HomePage() {
           message={it.message}
           avatarURL={normalURL}
           masterName={masterName}
-          sceneBusy={sceneBusy === it.message.id}
+          sceneBusy={sceneBusy === it.message.id || scenePreparing === it.message.id}
           canImage={imageEnabled}
           onDelete={handleDeleteMessage}
           onGenerateScene={handleGenerateScene}
@@ -1054,16 +1164,27 @@ export default function HomePage() {
                   size="sm"
                   full
                   icon={<Sparkles size={12} strokeWidth={1.9} />}
-                  loading={darkGenerating}
+                  loading={darkGenerating || darkStarting}
                   disabled={darkGenerating || darkStarting || darkLoading || !sessionId}
                   onClick={() => void startDarkScene()}
                   title={!sessionId ? "先和会长聊两句，再生成暗面场景" : undefined}
                 >
-                  {darkGenerating ? "正在描摹当前这一幕…" : "生成当前暗面场景"}
+                  {darkStarting
+                    ? "正在准备可编辑请求…"
+                    : darkGenerating
+                      ? (imageBackend === "mflux" ? "正在描摹当前这一幕…" : "正在通过 API 描摹…")
+                      : "生成当前暗面场景"}
                 </Btn>
               </div>
               {darkGenerating ? (
-                <p className="ngd-darkscenes-hint">首次会加载本地模型（约 1–2 分钟）；完成后这张会收进下面的相册。</p>
+                <p className="ngd-darkscenes-hint">
+                  {imageBackend === "mflux"
+                    ? "本地生成较慢（约 2–5 分钟，视内存而定）；完成后这张会收进下面的相册。"
+                    : "正在通过云端 API 描摹当前这一幕；完成后这张会收进下面的相册。"}
+                </p>
+              ) : null}
+              {darkStarting ? (
+                <p className="ngd-darkscenes-hint">正在根据当前一幕整理可编辑的 API 请求……</p>
               ) : null}
               {darkError ? (
                 <div className="ngd-darkscenes-error" role="alert">{darkError}</div>
@@ -1202,6 +1323,16 @@ export default function HomePage() {
             if (modeRef.current === "chat") loadTimeline("chat", sessionRef.current);
             void refreshShell();
           }}
+        />
+      ) : null}
+
+      {requestDraft ? (
+        <ImageRequestModal
+          draft={requestDraft}
+          busy={requestBusy}
+          error={requestError}
+          onCancel={() => { if (!requestBusy) { setRequestDraft(null); setRequestError(null); } }}
+          onSubmit={(edits) => void submitImageRequest(edits)}
         />
       ) : null}
 
