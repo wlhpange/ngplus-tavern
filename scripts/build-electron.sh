@@ -75,7 +75,7 @@ cp "$EMPTY/ngplus.db" "$BUILD/backend/seed-data/ngplus.db"
 # ----------------------------------------------------------- 3. stage Electron
 say "4/7 准备 Electron 应用与资源"
 mkdir -p "$BUILD/app"
-cp "$ROOT/electron/main.cjs" "$ROOT/electron/preload.cjs" "$ROOT/electron/loading.html" "$BUILD/app/"
+cp "$ROOT/electron/main.cjs" "$ROOT/electron/preload.cjs" "$ROOT/electron/loading.html" "$ROOT/electron/proxy.cjs" "$BUILD/app/"
 printf '{"name":"ngplus-guild-desktop","productName":"二周目协会","version":"%s","private":true,"main":"main.cjs"}\n' "$VERSION" > "$BUILD/app/package.json"
 
 rm -rf "$APP"

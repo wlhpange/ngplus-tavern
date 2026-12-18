@@ -1,5 +1,16 @@
 # 更新日志
 
+## 修复 — 2026-12-19 · Finder 启动时 Venice 请求未走系统代理
+
+- **现象**：点确认后一直显示「连接 Venice 失败：fetch failed。请检查网络 / 代理后重试。」
+- **根因**：从 Finder 启动的 Electron 不继承终端的 `http_proxy/https_proxy/NODE_USE_ENV_PROXY`，而我此前用 Playwright 从终端启动 QA，恰好继承了这些变量所以能通。实测本机直连 `api.venice.ai` 8 秒超时；走系统代理 `127.0.0.1:7897` 1.1 秒 200。`scutil --proxy` 显示 macOS 系统 HTTP/HTTPS/SOCKS 代理均开，但 Node `fetch` 不会自动用它。
+- **修复**：新增 `electron/proxy.cjs`（解析 `scutil --proxy`，支持 `NGPLUS_PROXY` 覆盖与 `off` 直连）；`main.cjs` 的 `startBackend()` 注入 `NODE_USE_ENV_PROXY=1`、`HTTP(S)_PROXY`、`NO_PROXY=localhost,127.0.0.1,::1`，并在 backend.log 记 `outbound proxy: system 127.0.0.1:7897`。`scripts/build-electron.sh` 补复制 `electron/proxy.cjs`（原先漏打导致 dist 启动异常）。
+- **诊断**：`venice.ts` fetch 异常现在带底层 cause code（如 `UND_ERR_CONNECT_TIMEOUT`）并写 backend.log；错误提示给出系统代理 / `NGPLUS_PROXY` 指引。`.env.example` 增加 `NGPLUS_PROXY` 注释。
+- **测试**：新增 `tests/server/proxy.test.ts`（6 条：scutil 解析 / 优先级 / off / 无代理），新增 Venice fetch-cause 诊断用例 → 全量 **52 文件 / 528 条**全过，tsc 0 错。
+- **验证**：模拟 Finder（启动 dist 时删除所有 proxy env）→ backend.log `outbound proxy: system 127.0.0.1:7897` → 暗面预览 → 默认 Qwen Edit 确认 → **8 秒出图成功**，API `images:1 / job:done`，console 0 error。
+- 重新构建安装 `/Applications/二周目协会.app`：**2.0.0 (2026121902)**。
+- 另发现约 67 个历史孤儿 `next-server`（12/16–17 旧 QA，共约 467MB，父进程 1），不属本次功能、未清理。
+
 ## 配图模块增补 — 2026-12-19 · Venice 云端 API + 可编辑请求预览
 
 ### Venice 云端 R18 API（第三种生图后端）

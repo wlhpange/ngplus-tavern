@@ -175,6 +175,7 @@ pnpm dev
 - R18 开启时默认 `safe_mode:false`；关闭 R18 时会强制 `safe_mode:true`（打码）。
 - `wai-Illustrious` / `lustify-v8` 对中文提示词理解差（会跑偏），API 预览框里的提示词默认已生成为**英文**；`qwen-image-3` 中英文都可以。WAI/Lustify 输出左下角带小 `Venice` 水印，Qwen 系列实测无水印。Flux 3.1 实测会 422 拒绝显式 R18，未列入选项。
 - 失败会显示原因：402 余额 / 额度不足、422 内容政策（通常不扣费）、429/503 可重试。余额在 `venice.ai/settings/api` 充值。
+- **网络 / 代理**：app 后端会自动读取 macOS 系统代理（`scutil --proxy`）并注入给 Node（启动时 backend.log 会记录一行 `outbound proxy: system 127.0.0.1:7897` 之类），所以从 Finder 打开也能连 Venice。若你没开系统代理或想手动指定，可在 `~/Library/Application Support/NgPlusGuild/env.local` 加 `NGPLUS_PROXY=http://127.0.0.1:7897`（`off` = 强制直连），重启 app 生效。本地 mflux 不走代理。
 
 详细选型与实测见 [docs/IMAGE-MODULE.md](./docs/IMAGE-MODULE.md)。
 
@@ -220,6 +221,7 @@ pnpm dev
 - **测试连接超时 / 显存不足**：本地模型可能还在加载，或和生图抢显存；稍等、调小上下文/分辨率再试。
 - **生图没反应**：API 模式先看有没有弹出可编辑请求框——要点「确认发送 · 生成」才会真正调用 API；「改用本地生成」才会走 mflux。本地模式确认模型已就位（`scripts/setup-image-models.sh`）；mflux 首次加载慢，等数分钟；别重复点，可以点「停止」。
 - **Venice 报错**：`402` 余额 / Key 消费上限不足 → 到 venice.ai/settings/api 充值或调高限额；`422` 是模型内容政策拒绝（通常会退回本次费用），换模型（如 Qwen Image 3）或改 prompt；`401` 检查 API Key。
+- **Venice 显示「连接 Venice 失败：fetch failed」**：网络没通到 `api.venice.ai`。确认代理/梯子已开（系统代理可被 app 自动读取）；也可以手动在 `env.local` 设置 `NGPLUS_PROXY=http://127.0.0.1:7897` 后重启 app。
 - **暗面按钮是灰的**：需要先在「设置 → 协会」开启 R18，并在「会长 → 肖像」给该会长上传暗面肖像。
 - **R18 开关找不到**：桌面版在 设置 → 协会 → R18 内容；Web 版在设置页连点标题区 5 下。
 - **换机/换环境**：桌面版复制 `~/Library/Application Support/NgPlusGuild/`（至少 `data/` 与 `env.local`）；Web 版 `pnpm install && pnpm db:migrate`，把 `data/` 带过去即可。

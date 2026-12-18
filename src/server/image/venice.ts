@@ -267,10 +267,20 @@ export async function generateVeniceImage(
     break;
   }
   if (!res) {
-    if (lastError instanceof Error && (lastError.name === "AbortError" || lastError.name === "TimeoutError")) {
+    const le = lastError as (Error & { cause?: { code?: string; errno?: string; message?: string } }) | undefined;
+    if (le && (le.name === "AbortError" || le.name === "TimeoutError")) {
       throw new VeniceApiError(`Venice 请求被取消或超过 ${Math.round(TIMEOUT_MS / 1000)} 秒。`);
     }
-    throw new VeniceApiError(`连接 Venice 失败：${lastError instanceof Error ? lastError.message : "网络错误"}。请检查网络 / 代理后重试。`);
+    const causeCode = le?.cause?.code || le?.cause?.errno || "";
+    const causeMsg = le?.cause?.message || "";
+    try {
+      console.error(`[venice] fetch failed${causeCode ? " " + causeCode : ""}: ${(causeMsg || le?.message || "").slice(0, 300)}`);
+    } catch { /* ignore */ }
+    throw new VeniceApiError(
+      `连接 Venice 失败${causeCode ? `（${causeCode}）` : ""}：${le?.message || "fetch failed"}` +
+      `${causeMsg && causeMsg !== le?.message ? ` / ${causeMsg}` : ""}。` +
+      `请确认系统代理已开启（app 会自动读取 macOS 系统代理）；也可在 env.local 设置 NGPLUS_PROXY=http://127.0.0.1:7897。`,
+    );
   }
 
   if (!res.ok) {

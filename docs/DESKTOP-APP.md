@@ -118,8 +118,9 @@ scripts/build-electron.sh --install
 - 产物：`dist/二周目协会.app`；安装到 `/Applications/二周目协会.app`（会替换旧版）。
 - `--install` 成功后会移除 `dist/二周目协会.app` 同名副本——否则 Finder/Spotlight 会搜到两个同名 app（且 dist 副本可能带旧 Electron 图标缩略图）。需要保留分发产物时，不带 `--install` 构建。
 - `--install` 会先检查安装版是否正在运行：运行中会中止并提示先 ⌘Q；确认退出后用临时目录 ditto 再替换，不会在运行中删掉 app。
-- 本次最终构建标签：`2026121901`（`/Applications/二周目协会.app` 即此版本，2026-12-19 增补；`2026121721` 为前一版）。
+- 本次最终构建标签：`2026121902`（`/Applications/二周目协会.app` 即此版本，2026-12-19 代理修复；`2026121901` 为 Venice 增补，`2026121721` 为前一版）。
 - 脚本会生成干净的 `Backend/seed-data/ngplus.db`，不触碰用户真实数据。
+- **后端出站代理**：`electron/proxy.cjs` + `startBackend()` 会依次取 `NGPLUS_PROXY` → 已有 HTTP(S)_PROXY → macOS `scutil --proxy`，注入 `NODE_USE_ENV_PROXY=1`、HTTP(S)_PROXY、`NO_PROXY=localhost,127.0.0.1,::1`；并在 backend.log 记 `outbound proxy: system 127.0.0.1:7897`。`electron/proxy.cjs` 已加入 build 复制清单（main/preload/loading/proxy）。
 - 干净克隆无需先手动下载 Electron：脚本检测到 `node_modules/electron/dist/Electron.app` 缺失时会执行 `node node_modules/electron/install.js`。
 - 运行时缓存按 `backend-build-id.txt` 校验；复制保留相对符号链接（缓存自包含，移动 / 删除 .app 后仍可启动）。
 - 构建后可设置 `NGPLUS_BUILD_TAG` 区分运行时缓存（`runtime-electron-<tag>`）。
@@ -138,13 +139,15 @@ scripts/build-electron.sh --install
 
 ## 验证与手感
 
-最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121901)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：51 个文件 / 521 条通过；`pnpm exec tsc --noEmit`：0 错。
+最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121902)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：52 个文件 / 528 条通过；`pnpm exec tsc --noEmit`：0 错。
 
 > 2026-12-17 晚另做了一轮 bug 巡检：3 份只读静态审查 + 安装版动态回归，修复了运行时缓存自包含、Electron 自动下载、退出等待/后端自动恢复、Home 流式与加载竞态、导出上限、记忆/世界书/委托竞态等。详见 [BUG-TEST.md](./BUG-TEST.md)。
 
 > 2026-12-18 配图模块增补：同一 tag 重新构建并安装。真实 mflux 暗面 E2E 两次生成 111s / 114s；重启图库、R18 关闭、设置保存、消息情景图回归均通过；见 [IMAGE-MODULE.md](./IMAGE-MODULE.md)。
 
 > 2026-12-19 Venice 增补：真实 API E2E（QA 数据，余额从 $4.76 → $4.69）：Qwen Edit 暗面 8.1s（$0.04，编辑 prompt 原样入库）、WAI 暗面 6.1s（$0.01）、本地 mflux 备选成功（275s，系统波动）、消息 WAI 6.1s / Lustify 6.1s（各 $0.01）；预览→取消不扣费、不改图库。真实存档冒烟：backend=venice、默认 WAI、Key 已存，当前会长旧暗面 6 张正常加载，console 0 error。
+
+> 2026-12-19 代理修复：从 Finder 启动的 app 不继承终端 proxy env，直连 api.venice.ai 会超时（实测直连 8s timeout，走系统代理 1.1s 200）。新增 system proxy 自动注入（`electron/proxy.cjs` + `startBackend`）；`scripts/build-electron.sh` 补复制 `proxy.cjs`；venice fetch 错误带 cause code 并写 backend.log。Finder 等价 QA（dist 启动时删掉所有 proxy env）：backend.log `outbound proxy: system 127.0.0.1:7897` → 暗面 Qwen Edit 8s 出图成功（$0.04）、console 0 error。新增 `tests/server/proxy.test.ts` → 52 文件 / 528 条。
 
 ### 安装版 Electron 真机（Playwright `_electron`，1440×900）
 
@@ -180,6 +183,7 @@ scripts/build-electron.sh --install
 - `scripts/qa-dark-scene-e2e.mjs`：暗面场景图端到端（两次真实 mflux 生成、图库/大图、明暗切换、设置页、1180×760）
 - `scripts/qa-dark-scene-regression.mjs`：重启图库、R18 关闭门禁、设置保存、消息级情景图回归
 - `scripts/qa-venice-request-modal.mjs`：Venice API 可编辑请求弹层端到端（先预览不扣费 → 取消 → Qwen Edit → WAI → 本地生成 → 消息 WAI / Lustify → 设置页）
+- `scripts/qa-venice-system-proxy.mjs`：Finder 等价（启动时删除 proxy env）验证系统代理自动注入 + 暗面 Qwen Edit 出图（需 VENICE_API_KEY 环境变量）
 - `scripts/setup-image-models.sh`：下载 FLUX.2 klein 4B Q4 + 两枚 LoRA 到 App Support 并校验 SHA-256
 - `scripts/qa-all-pages.mjs`：Chrome 1440×900（可带 `NGD_SCALE=1.4`）
 - `scripts/qa-character.mjs`、`qa-shop-skills.mjs`、`qa-masters-*.mjs`、`qa-records.mjs`：页面级回归（子任务产出）

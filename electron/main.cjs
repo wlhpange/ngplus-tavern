@@ -15,6 +15,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
+const { resolveBackendProxyEnv } = require("./proxy.cjs");
 
 const APP_NAME = "二周目协会";
 const APP_VERSION = "2.0.0";
@@ -244,9 +245,16 @@ async function startBackend() {
   ensureDir(logsDir);
   const logFd = fs.openSync(logFile, "a");
   const envFileValues = parseEnvFile(envFile);
+  // Finder launches inherit no shell proxies; read macOS system proxy explicitly
+  // and hand NODE_USE_ENV_PROXY + HTTP(S)_PROXY to the backend node process.
+  const proxy = resolveBackendProxyEnv({ env: process.env, envFile: envFileValues });
+  try {
+    fs.appendFileSync(logFile, "\n[electron] outbound proxy: " + (proxy.source ? proxy.source + " " + proxy.label : "direct") + "\n");
+  } catch { /* ignore */ }
   const env = {
     ...process.env,
     ...envFileValues,
+    ...proxy.env,
     DATABASE_PATH: path.join(dataDir, "ngplus.db"),
     PORT: String(backendPort),
     HOSTNAME: "127.0.0.1",

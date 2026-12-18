@@ -89,6 +89,7 @@ Venice 文档明确：不模糊的成人输出对所有 API 用户开放，无�
 - 图片编辑接口的 aspect_ratio 可选值来自 Venice；默认 2:3。编辑不回传 base64（我们直接用 raw bytes）。
 - 本地切换时长波动很大（111–275s）；UI 文案改成「约 2–5 分钟」。
 - Key 备份提示同上；真实 DB 的旧 mflux 设置保留，可随时在设置页切回本地。
+- **网络 / 代理（2026-12-19 补丁）**：从 Finder 启动的 Electron 不继承终端的 proxy env，Node fetch 还需要 NODE_USE_ENV_PROXY=1；直连 api.venice.ai 会超时。现由 electron/proxy.cjs 读取 macOS `scutil --proxy`（或 NGPLUS_PROXY / 已有 HTTP(S)_PROXY），startBackend() 注入后端环境；backend.log 有 `outbound proxy: system 127.0.0.1:7897` 行可核对。可用 env.local 的 NGPLUS_PROXY=http://127.0.0.1:7897 手动指定，NGPLUS_PROXY=off 强制直连。新增 tests/server/proxy.test.ts（6 条）→ 全量 52 文件 / 528 条。Finder 等价 QA 通过（无 proxy env、system 代理、Qwen Edit 8s），构建 tag 2026121902。
 
 ## 1. 选型结论（Apple M4 / 16GB / 82GB 可用）
 

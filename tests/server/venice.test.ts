@@ -153,4 +153,22 @@ describe("generateVeniceImage（mock fetch）", () => {
     await expect(generateVeniceImage(cfg, { prompt: "x".repeat(1501), model: "wai-Illustrious" })).rejects.toThrow(/提示词太长/);
     expect(f).not.toHaveBeenCalled();
   });
+
+  it("fetch 异常：错误带底层 cause code 与 NGPLUS_PROXY 代理提示，并重试一次", async () => {
+    const err = Object.assign(new TypeError("fetch failed"), {
+      cause: { code: "UND_ERR_CONNECT_TIMEOUT", message: "Connect Timeout Error" },
+    });
+    const f = vi.fn(async () => { throw err; });
+    vi.stubGlobal("fetch", f);
+    let message = "";
+    try {
+      await generateVeniceImage(cfg, { prompt: "x", model: "wai-Illustrious" });
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    expect(message).toMatch(/UND_ERR_CONNECT_TIMEOUT/);
+    expect(message).toMatch(/NGPLUS_PROXY/);
+    expect(message).toMatch(/Connect Timeout Error/);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
 });
