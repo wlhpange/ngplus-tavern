@@ -55,7 +55,7 @@ import {
 } from "./HomeMessageParts";
 import { DarkSceneGalleryModal } from "./DarkSceneGallery";
 import { ImageRequestModal } from "./ImageRequestModal";
-import { ReplyLengthSlider, ReplyOptionsPanel } from "./ReplyControls";
+import { ReplyLengthControl, ReplyOptionsPanel } from "./ReplyControls";
 
 const MODE_KEY = "ngplus.chat.mode";
 const PORTRAIT_SIDE_KEY = "ngplus.portrait.side";
@@ -112,6 +112,7 @@ export default function HomePage() {
   const [replyOptions, setReplyOptions] = useState<{ forMessageId: string; options: ReplyOption[] } | null>(null);
   const [replyOptionsLoading, setReplyOptionsLoading] = useState(false);
   const [replyOptionsError, setReplyOptionsError] = useState<string | null>(null);
+  const [replyOptionsCollapsed, setReplyOptionsCollapsed] = useState(false);
   const [activeChatMasterId, setActiveChatMasterId] = useState<string | null>(null);
   const [userSpoke, setUserSpoke] = useState(false);
   const [masterName, setMasterName] = useState("会长");
@@ -828,6 +829,10 @@ export default function HomePage() {
   const activeQuests = quests.filter((q) => q.status === "active" || q.status === "proposed" || q.status === "overdue").slice(0, 3);
 
   const showTyping = sendingHere || (serverPending && !sendingHere);
+  const hasUserMessage = useMemo(
+    () => (items ?? []).some((it) => it.type === "message" && it.message.role === "user"),
+    [items],
+  );
   const lastChatMessage = useMemo(() => {
     if (mode !== "chat" || !items) return null;
     for (let i = items.length - 1; i >= 0; i--) {
@@ -838,6 +843,15 @@ export default function HomePage() {
   }, [items, mode]);
   const lastChatMessageSig = lastChatMessage ? lastChatMessage.id + "|" + lastChatMessage.role : "";
   const replyOptionsForCurrent = replyOptions && lastChatMessage && replyOptions.forMessageId === lastChatMessage.id ? replyOptions : null;
+  // 刚进酒馆/新会话只有开场白时：不自动请求选项，只给一个小按钮，点了再生成。
+  const greetingAwaitingOptions =
+    mode === "chat" &&
+    items !== null &&
+    !hasUserMessage &&
+    Boolean(lastChatMessage && lastChatMessage.role === "master" && !lastChatMessage.id.startsWith("local_")) &&
+    !replyOptionsForCurrent &&
+    !replyOptionsLoading &&
+    !replyOptionsError;
 
   const handleReplyLengthTierChange = useCallback((next: ReplyLengthTier) => {
     if (next === replyLengthTierRef.current) return;
@@ -924,9 +938,10 @@ export default function HomePage() {
   }, [applyReplyOptions]);
 
   // 每一轮会长回复落定后，自动按当前场景生成新的回复选项。
+  // 有用户消息后的会长回复才自动生成；只有开场白时留给「生成回复选项」按钮。
   // 最新一条是用户消息 / 正在发送 / 切换会话时，收起并中止上一批。
   useEffect(() => {
-    if (mode !== "chat" || !sessionId || items === null || !lastChatMessage || lastChatMessage.role !== "master" || lastChatMessage.id.startsWith("local_")) {
+    if (mode !== "chat" || !sessionId || items === null || !hasUserMessage || !lastChatMessage || lastChatMessage.role !== "master" || lastChatMessage.id.startsWith("local_")) {
       replySeqRef.current += 1;
       replyAbortRef.current?.abort();
       replyAbortRef.current = null;
@@ -940,7 +955,12 @@ export default function HomePage() {
     if (replyOptionsRef.current?.forMessageId === lastChatMessage.id) return;
     if (replyInFlightForRef.current === lastChatMessage.id) return;
     void fetchReplyOptions(lastChatMessage.id, false);
-  }, [mode, sessionId, lastChatMessageSig, items === null, fetchReplyOptions]);
+  }, [mode, sessionId, lastChatMessageSig, hasUserMessage, items === null, fetchReplyOptions]);
+
+  // 切会话 / 切模式后默认展开选项；用户收起状态只在当前会话内保留。
+  useEffect(() => {
+    setReplyOptionsCollapsed(false);
+  }, [sessionId, mode]);
 
   useEffect(() => () => {
     replySeqRef.current += 1;
@@ -954,7 +974,7 @@ export default function HomePage() {
     const el = scrollRef.current;
     if (!el || !positioned.current || !nearBottom.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [replyOptionsForCurrent, replyOptionsLoading, replyOptionsError]);
+  }, [replyOptionsForCurrent, replyOptionsLoading, replyOptionsError, replyOptionsCollapsed, hasUserMessage]);
 
   let lastDay = "";
   const listNodes: React.ReactNode[] = [];
@@ -1122,12 +1142,32 @@ export default function HomePage() {
                 ))}
               </div>
             ) : null}
+            {greetingAwaitingOptions ? (
+              <div className="ngd-replyopts-start">
+                <button
+                  type="button"
+                  className="ngd-replyopts-startbtn"
+                  disabled={busy || items === null}
+                  onClick={() => {
+                    if (!lastChatMessage || lastChatMessage.role !== "master") return;
+                    setReplyOptionsCollapsed(false);
+                    void fetchReplyOptions(lastChatMessage.id, false);
+                  }}
+                >
+                  <Sparkles size={12} strokeWidth={1.8} />
+                  生成回复选项
+                </button>
+                <span className="ngd-replyopts-starthint">开场白不自动生成 · 点一下为它写几条回复</span>
+              </div>
+            ) : null}
             {mode === "chat" && (replyOptionsLoading || replyOptionsError || replyOptionsForCurrent) ? (
               <ReplyOptionsPanel
                 options={replyOptionsForCurrent?.options ?? []}
                 loading={replyOptionsLoading}
                 error={replyOptionsError}
                 disabled={busy || items === null}
+                collapsed={replyOptionsCollapsed}
+                onToggleCollapse={() => setReplyOptionsCollapsed((v) => !v)}
                 onPick={(text) => { void send(text); }}
                 onRefresh={() => {
                   if (lastChatMessage && lastChatMessage.role === "master") void fetchReplyOptions(lastChatMessage.id, true);
@@ -1139,16 +1179,22 @@ export default function HomePage() {
             ) : null}
             {error ? <InlineError onRetry={() => loadTimeline(modeRef.current, modeRef.current === "chat" ? sessionRef.current : null)}>{error}</InlineError> : null}
             <Composer mode={mode} busy={busy || items === null} onSend={send} />
-            {mode === "chat" ? (
-              <ReplyLengthSlider
-                tier={replyLengthTier}
-                onChange={handleReplyLengthTierChange}
-                disabled={busy || items === null}
-              />
-            ) : null}
             <div className="ngd-composer-hint">
-              <span>所有数值都由协会账本结算</span>
-              <span>Enter 发送 · Shift+Enter 换行 · 会长由 AI 扮演</span>
+              <span>
+                {mode === "chat"
+                  ? "Enter 发送 · Shift+Enter 换行 · 点回复选项直接发送"
+                  : "所有数值都由协会账本结算"}
+              </span>
+              {mode === "chat" ? (
+                <ReplyLengthControl
+                  key={sessionId ?? "chat"}
+                  tier={replyLengthTier}
+                  onChange={handleReplyLengthTierChange}
+                  disabled={busy || items === null}
+                />
+              ) : (
+                <span>Enter 发送 · Shift+Enter 换行 · 会长由 AI 扮演</span>
+              )}
             </div>
           </div>
 

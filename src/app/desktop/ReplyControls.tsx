@@ -1,6 +1,13 @@
 "use client";
 
-import { RefreshCw, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
+  SlidersHorizontal,
+  Sparkles,
+} from "lucide-react";
 import {
   REPLY_LENGTH_TIERS,
   getReplyLengthSpec,
@@ -9,9 +16,9 @@ import {
 import type { ReplyOption } from "./types";
 import { Spinner, cx } from "./ui";
 
-// MARK: - 酒馆回复字数滑动条（输入框下方）
+// MARK: - 酒馆回复字数：紧凑胶囊 + 上浮滑动条面板
 
-export function ReplyLengthSlider({
+export function ReplyLengthControl({
   tier,
   onChange,
   disabled,
@@ -20,48 +27,95 @@ export function ReplyLengthSlider({
   onChange: (tier: ReplyLengthTier) => void;
   disabled?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const spec = getReplyLengthSpec(tier);
+
+  // 点外面 / 按 Esc 收起；打开时监听。
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
+
   return (
-    <div className={cx("ngd-lengthctl", disabled && "is-disabled")} aria-label="回复字数档位">
-      <div className="ngd-lengthctl-head">
-        <span className="ngd-lengthctl-title">
-          <span className="ngd-lengthctl-dot" aria-hidden />
-          本轮回复字数
-          <em>滑动选择 · 点回复选项也生效</em>
-        </span>
-        <strong className="ngd-lengthctl-current">{spec.label} · {spec.rangeText}</strong>
-      </div>
-      <input
-        className="ngd-lengthctl-range"
-        type="range"
-        min={1}
-        max={3}
-        step={1}
-        value={tier}
+    <div className="ngd-lengthwrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="ngd-lengthpill"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={"本轮回复字数：" + spec.label + " " + spec.rangeText + "，点击调整"}
+        title="设置本轮会长回复字数"
         disabled={disabled}
-        onChange={(e) => onChange(Number(e.target.value) as ReplyLengthTier)}
-        aria-label="本轮会长回复字数档位"
-        aria-valuemin={1}
-        aria-valuemax={3}
-        aria-valuenow={tier}
-        aria-valuetext={spec.label + " " + spec.name + " " + spec.rangeText}
-      />
-      <div className="ngd-lengthctl-marks">
-        {REPLY_LENGTH_TIERS.map((t) => (
-          <button
-            key={t.tier}
-            type="button"
-            className={cx("ngd-lengthctl-mark", tier === t.tier && "is-on")}
-            aria-pressed={tier === t.tier}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <SlidersHorizontal size={11} strokeWidth={1.8} />
+        <span className="ngd-lengthpill-k">字数</span>
+        <b className="ngd-lengthpill-current">{spec.label} · {spec.rangeText}</b>
+        <ChevronDown
+          size={11}
+          strokeWidth={1.8}
+          className={cx("ngd-lengthpill-chev", open && "is-open")}
+        />
+      </button>
+      {open ? (
+        <div className="ngd-lengthpop" role="dialog" aria-label="本轮回复字数设置">
+          <div className="ngd-lengthpop-head">
+            <span className="ngd-lengthpop-title">
+              <span className="ngd-lengthpop-dot" aria-hidden />
+              本轮回复字数
+            </span>
+            <strong className="ngd-lengthpop-current">{spec.label} · {spec.rangeText}</strong>
+          </div>
+          <input
+            className="ngd-lengthpop-range"
+            type="range"
+            min={1}
+            max={3}
+            step={1}
+            value={tier}
             disabled={disabled}
-            onClick={() => onChange(t.tier)}
-            title={t.hint}
-          >
-            <span>{t.label}</span>
-            <b>{t.rangeText}</b>
-          </button>
-        ))}
-      </div>
+            onChange={(e) => onChange(Number(e.target.value) as ReplyLengthTier)}
+            aria-label="本轮会长回复字数档位"
+            aria-valuemin={1}
+            aria-valuemax={3}
+            aria-valuenow={tier}
+            aria-valuetext={spec.label + " " + spec.name + " " + spec.rangeText}
+          />
+          <div className="ngd-lengthpop-marks">
+            {REPLY_LENGTH_TIERS.map((t) => (
+              <button
+                key={t.tier}
+                type="button"
+                className={cx("ngd-lengthpop-mark", tier === t.tier && "is-on")}
+                aria-pressed={tier === t.tier}
+                disabled={disabled}
+                onClick={() => { onChange(t.tier); setOpen(false); }}
+                title={t.hint}
+              >
+                <span>{t.label}</span>
+                <b>{t.rangeText}</b>
+              </button>
+            ))}
+          </div>
+          <p className="ngd-lengthpop-note">滑动选择 · 每轮发送生效 · 点回复选项也沿用当前档</p>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -83,6 +137,8 @@ export function ReplyOptionsPanel({
   loading,
   error,
   disabled,
+  collapsed,
+  onToggleCollapse,
   onPick,
   onRefresh,
   onRetry,
@@ -91,10 +147,34 @@ export function ReplyOptionsPanel({
   loading: boolean;
   error: string | null;
   disabled?: boolean;
+  collapsed: boolean;
+  onToggleCollapse: () => void;
   onPick: (text: string) => void;
   onRefresh: () => void;
   onRetry: () => void;
 }) {
+  if (collapsed) {
+    const meta = loading ? "正在生成…" : error ? "生成失败" : options.length + " 条备选";
+    return (
+      <section className="ngd-replyopts is-collapsed" aria-label="回复选项（已收起）">
+        <button
+          type="button"
+          className="ngd-replyopts-collapsedbar"
+          aria-expanded={false}
+          onClick={onToggleCollapse}
+          title="展开回复选项"
+        >
+          <Sparkles size={12} strokeWidth={1.8} />
+          <span className="ngd-replyopts-collapsedtitle">回复选项</span>
+          <span className="ngd-replyopts-collapsedmeta">{meta} · 已收起</span>
+          <span className="ngd-replyopts-expand">
+            展开 <ChevronDown size={12} strokeWidth={1.8} />
+          </span>
+        </button>
+      </section>
+    );
+  }
+
   return (
     <section className="ngd-replyopts" aria-label="回复选项">
       <div className="ngd-replyopts-head">
@@ -103,16 +183,28 @@ export function ReplyOptionsPanel({
           回复选项
           <em>根据当前场景 · 点一条直接发送</em>
         </span>
-        <button
-          type="button"
-          className="ngd-replyopts-refresh"
-          onClick={onRefresh}
-          disabled={loading || disabled}
-          title="按当前场景重新写一批"
-        >
-          <RefreshCw size={11} strokeWidth={1.8} className={loading ? "ngd-spin" : undefined} />
-          换一批
-        </button>
+        <span className="ngd-replyopts-actions">
+          <button
+            type="button"
+            className="ngd-replyopts-refresh"
+            onClick={onRefresh}
+            disabled={loading || disabled}
+            title="按当前场景重新写一批"
+          >
+            <RefreshCw size={11} strokeWidth={1.8} className={loading ? "ngd-spin" : undefined} />
+            换一批
+          </button>
+          <button
+            type="button"
+            className="ngd-replyopts-collapse"
+            aria-expanded={true}
+            onClick={onToggleCollapse}
+            title="收起回复选项"
+          >
+            收起
+            <ChevronUp size={12} strokeWidth={1.8} />
+          </button>
+        </span>
       </div>
       {loading ? (
         <div className="ngd-replyopts-state" aria-live="polite">

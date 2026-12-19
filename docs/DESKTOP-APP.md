@@ -75,7 +75,7 @@
 ## 界面与功能
 
 - **推门**：星空 / 金线拱门的第一屏，进入后新档走「择主」，已有存档直接进主厅。
-- **主厅 · 任务 / 酒馆**：同一页双模式。任务模式接委托与结算，酒馆模式按会话保留开场白、背景与对白；SSE 流式回复；可删消息、换开场白、编辑开场白；右栏是会长肖像、冒险者数据、最近委托 / 对话卷宗。**暗面**模式下右栏还有独立的「暗面时刻」相册：以明面肖像为参考、严格按当前一幕生成，每点一次存一张；图库可单删/多选/全选删除，删会长卡时会询问是否一并删图。酒馆输入框下方还有「本轮回复字数」三档滑动条（按会话各自记住），每轮会长回复后会自动给出 6–8 条 A–H 回复选项，点一条直接发送并沿用当前档位。
+- **主厅 · 任务 / 酒馆**：同一页双模式。任务模式接委托与结算，酒馆模式按会话保留开场白、背景与对白；SSE 流式回复；可删消息、换开场白、编辑开场白；右栏是会长肖像、冒险者数据、最近委托 / 对话卷宗。**暗面**模式下右栏还有独立的「暗面时刻」相册：以明面肖像为参考、严格按当前一幕生成，每点一次存一张；图库可单删/多选/全选删除，删会长卡时会询问是否一并删图。酒馆输入框下方 hint 行右侧有「字数 二档 · 1000–2000 字」小胶囊，点开是 360px 宽的上浮字数浮层（三档 100–1000 / 1000–2000 / 2000–5000 字，按会话各自记住）；每轮会长回复后会自动给出可收起 / 展开的 6–8 条 A–H 回复选项（只有开场白的新会话需点「生成回复选项」），点一条直接发送并沿用当前档位。
 - **会长与夜航肖像**：常服 `avatar`、暗面 `avatar_alt`，无图时用金线星象牌兜底；聊天右栏 hero 下方可 **明面 / 暗面** 自由切换（暗面需 R18 开启且有 `avatar_alt`）；可上传、移除、从数据目录找回头像；开场白编辑、新建/导入/删除会长、onboarding 择主都在这一页。
 - **委托告示板**：任务档案、筛选、详情、完成/部分完成、接取/放弃、取消与结算；新建委托；历史归档筛选。
 - **冒险者档案**：段位徽章、等级与经验、六维星图与属性条、称号、图鉴、每周讨伐、金币账本、导出 CSV / Markdown。
@@ -109,12 +109,21 @@
 
 ### 酒馆增补（2026-12-20）：回复字数三档与回复选项
 
-- **会话档位与迁移**：`chat_sessions` 新增 `reply_length_tier INTEGER NOT NULL DEFAULT 2`（schema + DDL + 幂等迁移）；`ChatSession` 的 list/get/create/setter 与 `HistoryResponse.replyLengthTier` 都带出，前端 `loadTimeline` 收到非增量响应时更新滑动条。滑动条只显示在酒馆模式，三档 100–1000 / 1000–2000 / 2000–5000 字（默认二档）；滑到某档立即串行合并保存（`POST /api/chat/sessions {action:"setLengthTier"}`，路由统一按 `getChatMasterId` 校验聊天会长），每次 `/api/chat` 发送 body 带 `replyLengthTier`，未带则用会话保存值并同步存库。
+- **会话档位与迁移**：`chat_sessions` 新增 `reply_length_tier INTEGER NOT NULL DEFAULT 2`（schema + DDL + 幂等迁移）；`ChatSession` 的 list/get/create/setter 与 `HistoryResponse.replyLengthTier` 都带出，前端 `loadTimeline` 收到非增量响应时更新字数控件。字数控件只显示在酒馆模式（首版为输入框下方大滑条，现为小胶囊点开浮层，见下节），三档 100–1000 / 1000–2000 / 2000–5000 字（默认二档）；选档后立即串行合并保存（`POST /api/chat/sessions {action:"setLengthTier"}`，路由统一按 `getChatMasterId` 校验聊天会长），每次 `/api/chat` 发送 body 带 `replyLengthTier`，未带则用会话保存值并同步存库。
 - **共享规则与硬约束**：`src/lib/chatReplyLength.ts` 定义三档范围 / 字数统计（去空白后的字符数，含标点）/ 规则与句末收束 `clampReplyToMax`；`chatTurn.ts` 在 system prompt 最末尾追加【本轮回复字数 · 最高优先级】，开启档位时 `buildR18PostRules` 去掉 R18 旧写死的 "2,000 to 5,000" 建议；按档设 `maxOutputTokens` 2048 / 4096 / 8000。回复先展开卡宏再计字数，超出档位区间自动重写一次（流式先发 reset 清空草稿再重试，重试提示带上次实际字数）；重试后若仍超出上限则按完整句末确定性收束到上限内，不无限重试；不传档位保持旧行为。
 - **回复选项服务端**：`src/server/llm/replyOptions.ts` 取本会话最近 10 条 user/master（最新会长消息放宽到 4200 字，前几条 700 / 350 截断）+ 会长角色卡 scenario/description 摘要；普通 `generateText` + JSON 文本解析（允许 json 代码围栏 / 前后说明，清洗 `A.` / `A：` 前缀、去重，少于 4 条报错）；30 分钟内存缓存（`userId:sessionId:最新会长消息 id`），`force=true` 为「换一批」。新增 `POST /api/chat/reply-options {sessionId, force?}` → `{ok, forMessageId, options:[{style,text}]}`；最新一条不是会长回复时 400 中文错误。
-- **选项 UI 行为**：最后一条为会长回复时 HomePage 自动拉取（加载态 / 错误 + 重试），两列卡片显示字母、风格彩色标签与正文（前 6 条固定 正常 / 搞怪 / 幽默 / 神人 / 调情 / 流氓，可追加 1–2 条）；点一条走普通 `/api/chat` 发送并带当前档位，右上「换一批」；发送中 / 最后一条是用户 / 任务模式时隐藏并中止旧请求；换会话按新会话档位与最新会长消息刷新，兼容宽屏。
+- **选项 UI 行为**：最后一条为会长回复时 HomePage 自动拉取（加载态 / 错误 + 重试；只有开场白的新会话改为手动按钮，见下节），两列卡片显示字母、风格彩色标签与正文（前 6 条固定 正常 / 搞怪 / 幽默 / 神人 / 调情 / 流氓，可追加 1–2 条）；点一条走普通 `/api/chat` 发送并带当前档位，右上「换一批」；发送中 / 最后一条是用户 / 任务模式时隐藏并中止旧请求；换会话按新会话档位与最新会长消息刷新，兼容宽屏。
 - **同毫秒顺序修复**：`loadHistory`、`extractChatMemories`、`replyOptions`、`darkScenes`、`records` 取消息及开场白查找统一加 SQLite `rowid` tie-break（`desc(createdAt), desc(rowid)` 等），保证同毫秒 user→master 顺序，并补同刻单测。
-- **验证与截图**：新增 `tests/server/chatReplyLength.test.ts`（14 条）与 `tests/server/replyOptions.test.ts`（8 条）→ 全量 **55 文件 / 556 条**通过，tsc 0 错；`scripts/qa-reply-length-options.mjs`（Playwright Electron + mock 返回 8 条 JSON、按档回复 550 / 1500 / 3500 字并分块流式）用 demo 数据副本跑出 **33/33 PASS，console errors 0**：默认二档、8 条 A–H 风格正确、换一批 force、三档 3500 字 / 一档 550 字 / 二档手动 1500 字且 body 档位正确、按会话独立档位切换（切到「雨夜的茶会」显示自己的二档并自动出 8 条选项，切回仍是一档）、改一档刷新后仍为一档、任务模式隐藏、消息数 7→13。截图 [20-reply-controls.jpg](./screenshots/desktop/20-reply-controls.jpg)。
+- **验证与截图**：新增 `tests/server/chatReplyLength.test.ts`（14 条）与 `tests/server/replyOptions.test.ts`（8 条）→ 全量 **55 文件 / 556 条**通过，tsc 0 错；`scripts/qa-reply-length-options.mjs`（Playwright Electron + mock 返回 8 条 JSON、按档回复 550 / 1500 / 3500 字并分块流式）用 demo 数据副本跑 **50/50 PASS，console errors 0**：默认二档、8 条 A–H 风格正确、换一批 force、三档 3500 字 / 一档 550 字 / 二档手动 1500 字且 body 档位正确、按会话独立档位切换（切到「雨夜的茶会」显示自己的二档并自动出 8 条选项，切回仍是一档）、改一档刷新后仍为一档、任务模式隐藏、消息数 7→13；UI 收紧新增检查与截图 20–23 见下节。
+
+
+### 酒馆 UI 收紧（2026-12-20，2026122003）
+
+- **字数小胶囊 + 上浮浮层**：删除输入框下方三行整块卡片（标题 / 滑块 / 三格）；hint 行右侧只留 24px 高小胶囊「字数 二档 · 1000–2000 字」+ 下拉箭头（左侧 hint 改为「Enter 发送 · Shift+Enter 换行 · 点回复选项直接发送」）。点胶囊在输入框上方弹出 360px 宽紧凑浮层：本轮回复字数标题、滑块（min 1 / max 3）、三档刻度（一档 100–1000 / 二档 1000–2000 / 三档 2000–5000）、说明；点档位或 Esc / 点外面关闭，拖滑条或点刻度立即保存会话档位。组件改为 `ReplyLengthControl`（`ReplyControls.tsx`），旧 `.ngd-lengthctl` 样式移除。
+- **开场白不自动生成选项**：HomePage 以当前消息中是否已有 user 消息（`hasUserMessage`）判定；新会话 / 刚进酒馆只有开场白时不自动请求，只在原位置显示小按钮「生成回复选项」+ 提示「开场白不自动生成 · 点一下为它写几条回复」，点击后才 `POST /api/chat/reply-options` 返回 8 条。有用户消息的会话、以及从选项 / 文字发出第一轮后的会长回复仍自动生成下一轮；刷新后只有开场白仍回到按钮态（服务端 30 分钟缓存，点按钮很快）。
+- **回复选项可收起 / 展开**：展开时「换一批」旁有「收起 ⌃」；收起后整块面板变一条约 30px 高窄条「✦ 回复选项 8 条备选 · 已收起 … 展开 ⌄」，点整条展开。收起状态保留在当前会话；切会话 / 切模式恢复展开；加载 / 失败时窄条显示「正在生成… / 生成失败」。
+- **其余能力不变**：三档按会话独立持久化、硬规则 prompt + 超限重写 + 句末 `clampReplyToMax` 收束、6–8 条 A–H 风格、同毫秒 rowid tie-break、`getChatMasterId` 修复等延续上一节。
+- **验证与截图**：单元测试未增减 → **55 文件 / 556 条**全过、tsc 0 错；`scripts/qa-reply-length-options.mjs` 重写扩至 **50/50 PASS，console errors 0**（demo 数据 + mock）：胶囊高度 ≤28px、默认不展开浮层、点开 / 滑块值 = 2 / Esc 关闭、收起后高度缩小并只留窄条、展开恢复 8 条、开场白新会话 1.3s 内不自动请求且显示生成按钮、点按钮才出 8 条、开场白选项收起 / 展开、点开场白选项发送（tier=2）后会长回复自动出新选项；原有三档字数与请求体、刷新 / 切会话档位、任务模式隐藏均仍在。新截图 20–23：[20-reply-controls.jpg](./screenshots/desktop/20-reply-controls.jpg)（覆盖）、[21-reply-length-popover.jpg](./screenshots/desktop/21-reply-length-popover.jpg)、[22-reply-options-collapsed.jpg](./screenshots/desktop/22-reply-options-collapsed.jpg)、[23-reply-greeting-button.jpg](./screenshots/desktop/23-reply-greeting-button.jpg)。
 
 
 ## 设计系统 · 夜航会馆
@@ -136,7 +145,7 @@ scripts/build-electron.sh --install
 - 产物：`dist/二周目协会.app`；安装到 `/Applications/二周目协会.app`（会替换旧版）。
 - `--install` 成功后会移除 `dist/二周目协会.app` 同名副本——否则 Finder/Spotlight 会搜到两个同名 app（且 dist 副本可能带旧 Electron 图标缩略图）。需要保留分发产物时，不带 `--install` 构建。
 - `--install` 会先检查安装版是否正在运行：运行中会中止并提示先 ⌘Q；确认退出后用临时目录 ditto 再替换，不会在运行中删掉 app。
-- 本次最终构建标签：`2026122002` —— `/Applications/二周目协会.app` 即此版本（**2.0.0 (2026122002)**，2026-12-20 酒馆回复字数三档 + AI 风月式回复选项）；`2026122001` 为上一轮暗面图库 / 删卡 / 移除消息级配图，`2026121902` 代理修复，`2026121901` Venice 增补。
+- 本次最终构建标签：`2026122003` —— `/Applications/二周目协会.app` 即此版本（**2.0.0 (2026122003)**，2026-12-20 酒馆 UI 收紧：字数小胶囊 / 可收起选项 / 开场白手动生成）；`2026122002` 为上一轮回复字数三档 + AI 风月式回复选项，`2026122001` 暗面图库 / 删卡 / 移除消息级配图，`2026121902` 代理修复，`2026121901` Venice 增补。
 - 脚本会生成干净的 `Backend/seed-data/ngplus.db`，不触碰用户真实数据。
 - **后端出站代理**：`electron/proxy.cjs` + `startBackend()` 会依次取 `NGPLUS_PROXY` → 已有 HTTP(S)_PROXY → macOS `scutil --proxy`，注入 `NODE_USE_ENV_PROXY=1`、HTTP(S)_PROXY、`NO_PROXY=localhost,127.0.0.1,::1`；并在 backend.log 记 `outbound proxy: system 127.0.0.1:7897`。`electron/proxy.cjs` 已加入 build 复制清单（main/preload/loading/proxy）。
 - 干净克隆无需先手动下载 Electron：脚本检测到 `node_modules/electron/dist/Electron.app` 缺失时会执行 `node node_modules/electron/install.js`。
@@ -157,7 +166,7 @@ scripts/build-electron.sh --install
 
 ## 验证与手感
 
-最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026122002)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：55 个文件 / 556 条通过；`pnpm exec tsc --noEmit`：0 错。
+最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026122003)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：55 个文件 / 556 条通过；`pnpm exec tsc --noEmit`：0 错。
 
 > 2026-12-17 晚另做了一轮 bug 巡检：3 份只读静态审查 + 安装版动态回归，修复了运行时缓存自包含、Electron 自动下载、退出等待/后端自动恢复、Home 流式与加载竞态、导出上限、记忆/世界书/委托竞态等。详见 [BUG-TEST.md](./BUG-TEST.md)。
 
@@ -205,7 +214,7 @@ scripts/build-electron.sh --install
 - `scripts/qa-venice-request-modal.mjs`：Venice API 可编辑请求弹层端到端（先预览不扣费 → 取消 → Qwen Edit → WAI → 本地生成 → 消息 WAI / Lustify → 设置页）
 - `scripts/qa-venice-system-proxy.mjs`：Finder 等价（启动时删除 proxy env）验证系统代理自动注入 + 暗面 Qwen Edit 出图（需 VENICE_API_KEY 环境变量）
 - `scripts/qa-dark-gallery-delete.mjs`：暗面图库单删/多选/全选/空态 + 删会长保留/并删（需先用真实数据副本准备 `/tmp/ngplus-delqa-*`）
-- `scripts/qa-reply-length-options.mjs`：酒馆回复字数三档 + A–H 回复选项（demo 数据 + mock；33/33 PASS、console errors 0）
+- `scripts/qa-reply-length-options.mjs`：酒馆字数胶囊 / 浮层 + A–H 回复选项（含开场白手动生成与收起展开；demo 数据 + mock；50/50 PASS、console errors 0）
 - `scripts/setup-image-models.sh`：下载 FLUX.2 klein 4B Q4 + 两枚 LoRA 到 App Support 并校验 SHA-256
 - `scripts/qa-all-pages.mjs`：Chrome 1440×900（可带 `NGD_SCALE=1.4`）
 - `scripts/qa-character.mjs`、`qa-shop-skills.mjs`、`qa-masters-*.mjs`、`qa-records.mjs`：页面级回归（子任务产出）
@@ -213,7 +222,7 @@ scripts/build-electron.sh --install
 
 ## 截图
 
-全 22 张截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)（配图模块相关截图为 1600px 宽，其余 1440×900 @2x）：
+全 25 张截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)（20–23 与配图模块相关截图为 1600px 宽，其余 1440×900 @2x）：
 
 | | |
 |---|---|
@@ -228,7 +237,10 @@ scripts/build-electron.sh --install
 | [15-dark-rail](./screenshots/desktop/15-dark-rail.jpg) · [16-dark-gallery](./screenshots/desktop/16-dark-gallery.jpg) | 暗面右栏 · 明暗切换 / 暗面时刻相册 |
 | [17-request-preview](./screenshots/desktop/17-request-preview.jpg) · [18-request-preview-scene](./screenshots/desktop/18-request-preview-scene.jpg) | 暗面请求预览 / 消息情景请求预览（旧界面，已随消息级配图移除） |
 | [19-dark-gallery-manage](./screenshots/desktop/19-dark-gallery-manage.jpg) | 暗面时刻相册 · 复选框 / 全选 / 删除选中（demo 占位图） |
-| [20-reply-controls](./screenshots/desktop/20-reply-controls.jpg) | 酒馆 · 回复选项（A–H）+ 底部回复字数三档滑动条 |
+| [20-reply-controls](./screenshots/desktop/20-reply-controls.jpg) | 酒馆 · 回复选项（可收起）+ 字数小胶囊 |
+| [21-reply-length-popover](./screenshots/desktop/21-reply-length-popover.jpg) | 本轮回复字数浮层 · 滑块 + 三档刻度 |
+| [22-reply-options-collapsed](./screenshots/desktop/22-reply-options-collapsed.jpg) | 回复选项收起窄条 · 8 条备选 · 展开 |
+| [23-reply-greeting-button](./screenshots/desktop/23-reply-greeting-button.jpg) | 只有开场白 · 「生成回复选项」按钮（不自动生成） |
 
 ## 清理与归档
 

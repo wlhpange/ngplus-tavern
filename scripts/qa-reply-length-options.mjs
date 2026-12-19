@@ -24,6 +24,7 @@ async function waitFor(pred, timeout = 15000, label = "condition") {
   throw new Error("waitFor timeout: " + label);
 }
 const nonWs = (s) => Array.from(String(s).replace(/\s+/gu, "")).length;
+const norm = (s) => String(s).replace(/\s+/g, " ").trim();
 
 const app = await electron.launch({ executablePath: appExe, args: [], env: baseEnv, timeout: 60000 });
 const page = await app.firstWindow({ timeout: 60000 });
@@ -44,26 +45,52 @@ page.on("request", (r) => {
   } catch {}
 });
 
+async function pillText() {
+  return norm(await page.locator(".ngd-lengthpill-current").innerText());
+}
+async function openLengthPop() {
+  if ((await page.locator(".ngd-lengthpop").count()) === 0) {
+    await page.locator(".ngd-lengthpill").click();
+    await page.waitForSelector(".ngd-lengthpop", { timeout: 5000 });
+  }
+}
+async function closeLengthPopByEsc() {
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".ngd-lengthpop"), null, { timeout: 5000 });
+}
+async function chooseTier(index) {
+  await openLengthPop();
+  await page.locator(".ngd-lengthpop-mark").nth(index).click();
+  await page.waitForFunction(() => !document.querySelector(".ngd-lengthpop"), null, { timeout: 5000 });
+}
+
 try {
   await page.waitForURL(/\/desktop/, { timeout: 60000 });
   await page.waitForSelector(".ngd-home", { timeout: 60000 });
   await page.waitForSelector(".ngd-msgrow", { timeout: 30000 });
-  await page.waitForSelector(".ngd-lengthctl", { timeout: 15000 });
+  await page.waitForSelector(".ngd-lengthpill", { timeout: 15000 });
   await page.waitForFunction(() => document.querySelectorAll(".ngd-replyopt").length === 8, null, { timeout: 60000 });
   await page.waitForTimeout(500);
   const initialMsgCount = await page.locator(".ngd-msgrow").count();
   console.log("initial messages:", initialMsgCount);
 
-  // ---- 初始 UI ----
-  const slider = page.locator(".ngd-lengthctl-range");
-  check("输入框下方有回复字数滑动条", (await slider.count()) === 1);
-  check("滑动条默认档位为二档", (await slider.inputValue()) === "2", "value=" + (await slider.inputValue()));
-  check("当前档位文案为 二档 · 1000–2000 字", (await page.locator(".ngd-lengthctl-current").innerText()).trim() === "二档 · 1000–2000 字");
-  const marks = (await page.locator(".ngd-lengthctl-mark").allInnerTexts()).map((s) => s.replace(/\s+/g, " ").trim());
+  // ---- 紧凑字数控件 ----
+  const pillBox = await page.locator(".ngd-lengthpill").boundingBox();
+  check("字数控件是紧凑小胶囊（高度 ≤ 28px）", Boolean(pillBox) && pillBox.height <= 28, "height=" + (pillBox?.height ?? "?"));
+  check("平时不展开滑动条（默认收起）", (await page.locator(".ngd-lengthpop").count()) === 0);
+  check("胶囊默认显示 二档 · 1000–2000 字", (await pillText()) === "二档 · 1000–2000 字", await pillText());
+  await openLengthPop();
+  check("点小胶囊展开滑动条浮层", (await page.locator(".ngd-lengthpop").count()) === 1);
+  check("浮层滑动条默认值为 2", (await page.locator(".ngd-lengthpop-range").inputValue()) === "2");
+  const marks = (await page.locator(".ngd-lengthpop-mark").allInnerTexts()).map(norm);
   check("三档刻度齐全（100–1000 / 1000–2000 / 2000–5000）", marks.length === 3 && marks[0].includes("100–1000") && marks[1].includes("1000–2000") && marks[2].includes("2000–5000"), marks.join(" | "));
+  await page.screenshot({ path: "/tmp/ngplus-replyqa-00-lengthpop.png" });
+  await closeLengthPopByEsc();
+  check("Esc 可关闭字数浮层并保持档位", (await page.locator(".ngd-lengthpop").count()) === 0 && (await pillText()) === "二档 · 1000–2000 字");
 
+  // ---- 初始回复选项（既有会话已有用户发言 → 自动生成） ----
   const initialOptCount = await page.locator(".ngd-replyopt").count();
-  check("进入酒馆自动生成 8 条回复选项", initialOptCount === 8, "count=" + initialOptCount);
+  check("有用户发言的会话进入后自动生成 8 条回复选项", initialOptCount === 8, "count=" + initialOptCount);
   const letters = await page.locator(".ngd-replyopt-letter").allInnerTexts();
   check("选项字母 A–H 顺序正确", letters.join("") === "ABCDEFGH", letters.join(""));
   const styles = (await page.locator(".ngd-replyopt-style").allInnerTexts()).map((s) => s.trim());
@@ -71,7 +98,24 @@ try {
   check("追加两条自由风格选项（主动/温柔）", styles.length === 8 && styles[6] === "主动" && styles[7] === "温柔");
   const optTexts0 = await page.locator(".ngd-replyopt-text").allInnerTexts();
   check("选项文本非空且各不相同", optTexts0.length === 8 && new Set(optTexts0).size === 8 && optTexts0.every((t) => t.length > 5));
+  await page.evaluate(() => document.activeElement?.blur?.());
+  await page.mouse.move(500, 300);
+  await page.waitForTimeout(180);
   await page.screenshot({ path: "/tmp/ngplus-replyqa-01-initial.png" });
+
+  // ---- 回复选项可收起 / 再展开 ----
+  const expandedHeight = (await page.locator(".ngd-replyopts").boundingBox()).height;
+  await page.locator(".ngd-replyopts-collapse").click();
+  await page.waitForSelector(".ngd-replyopts-collapsedbar", { timeout: 5000 });
+  await page.waitForTimeout(120);
+  const collapsedHeight = (await page.locator(".ngd-replyopts").boundingBox()).height;
+  const collapsedBarText = norm(await page.locator(".ngd-replyopts-collapsedbar").innerText());
+  check("点「收起」后隐藏选项卡片，只留窄条", (await page.locator(".ngd-replyopt").count()) === 0 && collapsedHeight < expandedHeight - 50, "expanded=" + Math.round(expandedHeight) + " collapsed=" + Math.round(collapsedHeight));
+  check("收起条显示 8 条备选 + 展开", collapsedBarText.includes("8 条备选") && collapsedBarText.includes("展开") && collapsedBarText.includes("已收起"), collapsedBarText);
+  await page.screenshot({ path: "/tmp/ngplus-replyqa-01b-collapsed.png" });
+  await page.locator(".ngd-replyopts-collapsedbar").click();
+  await page.waitForFunction(() => document.querySelectorAll(".ngd-replyopt").length === 8, null, { timeout: 5000 });
+  check("再按「展开」恢复 8 条选项", (await page.locator(".ngd-replyopt").count()) === 8 && (await page.locator(".ngd-replyopts-collapse").count()) === 1);
 
   // ---- 换一批 ----
   const optReqBefore = optionBodies.length;
@@ -82,10 +126,9 @@ try {
   check("换一批后仍有 8 条选项", (await page.locator(".ngd-replyopt").count()) === 8);
 
   // ---- 三档 + 点选项 ----
-  await page.locator(".ngd-lengthctl-mark").nth(2).click();
-  await page.waitForFunction(() => document.querySelector(".ngd-lengthctl-range")?.value === "3");
+  await chooseTier(2);
   await waitFor(() => sessionBodies.some((b) => b.action === "setLengthTier" && b.replyLengthTier === 3), 8000, "setLengthTier 3 request");
-  check("滑到三档后 UI 显示 三档 · 2000–5000 字", (await page.locator(".ngd-lengthctl-current").innerText()).trim() === "三档 · 2000–5000 字");
+  check("选三档后胶囊显示 三档 · 2000–5000 字", (await pillText()) === "三档 · 2000–5000 字", await pillText());
   const optText3 = await page.locator(".ngd-replyopt-text").first().innerText();
   const chatBefore3 = chatBodies.length;
   await page.locator(".ngd-replyopt").first().click();
@@ -101,9 +144,9 @@ try {
   await page.screenshot({ path: "/tmp/ngplus-replyqa-02-tier3-reply.png" });
 
   // ---- 一档 + 点选项 ----
-  await page.locator(".ngd-lengthctl-mark").nth(0).click();
-  await page.waitForFunction(() => document.querySelector(".ngd-lengthctl-range")?.value === "1");
+  await chooseTier(0);
   await waitFor(() => sessionBodies.some((b) => b.action === "setLengthTier" && b.replyLengthTier === 1), 8000, "setLengthTier 1 request");
+  check("选一档后胶囊显示 一档 · 100–1000 字", (await pillText()) === "一档 · 100–1000 字", await pillText());
   const optText1 = await page.locator(".ngd-replyopt-text").nth(1).innerText();
   const chatBefore1 = chatBodies.length;
   await page.locator(".ngd-replyopt").nth(1).click();
@@ -118,9 +161,8 @@ try {
   check("一档发送只请求一次 /api/chat", chatBodies.length === chatBefore1 + 1, "n=" + (chatBodies.length - chatBefore1));
 
   // ---- 二档 + 手动输入发送 ----
-  await page.locator(".ngd-lengthctl-mark").nth(1).click();
-  await page.waitForFunction(() => document.querySelector(".ngd-lengthctl-range")?.value === "2");
-  await waitFor(() => sessionBodies.filter((b) => b.action === "setLengthTier" && b.replyLengthTier === 2).length >= 1, 8000, "setLengthTier 2 request");
+  await chooseTier(1);
+  await waitFor(() => sessionBodies.some((b) => b.action === "setLengthTier" && b.replyLengthTier === 2), 8000, "setLengthTier 2 request");
   const manual = "（把茶喝完）今晚就聊到这里吧。";
   const chatBefore2 = chatBodies.length;
   await page.locator(".ngd-composer-input").fill(manual);
@@ -135,39 +177,77 @@ try {
   await page.screenshot({ path: "/tmp/ngplus-replyqa-03-tier2-reply.png" });
 
   // ---- 改一档并刷新：会话档位持久化 ----
-  const sessionReqBeforeReload = sessionBodies.length;
-  await page.locator(".ngd-lengthctl-mark").nth(0).click();
-  await page.waitForFunction(() => document.querySelector(".ngd-lengthctl-range")?.value === "1");
-  await waitFor(() => sessionBodies.length > sessionReqBeforeReload, 8000, "setLengthTier 1 before reload");
+  const tier1SaveBefore = sessionBodies.filter((b) => b.action === "setLengthTier" && b.replyLengthTier === 1).length;
+  await chooseTier(0);
+  await waitFor(() => sessionBodies.filter((b) => b.action === "setLengthTier" && b.replyLengthTier === 1).length > tier1SaveBefore, 8000, "setLengthTier 1 before reload");
   await sleep(300);
   await page.reload();
   await page.waitForSelector(".ngd-home", { timeout: 60000 });
   await page.waitForSelector(".ngd-msgrow", { timeout: 30000 });
-  await page.waitForSelector(".ngd-lengthctl", { timeout: 15000 });
+  await page.waitForSelector(".ngd-lengthpill", { timeout: 15000 });
   await page.waitForTimeout(800);
-  check("刷新后滑动条仍为一档", (await page.locator(".ngd-lengthctl-range").inputValue()) === "1", "value=" + (await page.locator(".ngd-lengthctl-range").inputValue()));
-  check("刷新后档位文案仍为 一档 · 100–1000 字", (await page.locator(".ngd-lengthctl-current").innerText()).trim() === "一档 · 100–1000 字");
+  check("刷新后小胶囊显示一档", (await pillText()) === "一档 · 100–1000 字", await pillText());
+  await openLengthPop();
+  check("刷新后浮层滑动条值仍为 1", (await page.locator(".ngd-lengthpop-range").inputValue()) === "1");
+  await closeLengthPopByEsc();
   await page.waitForFunction(() => document.querySelectorAll(".ngd-replyopt").length === 8, null, { timeout: 60000 });
   check("刷新后仍为当前轮自动显示选项", (await page.locator(".ngd-replyopt").count()) === 8);
   check("刷新后消息数符合（13 条）", (await page.locator(".ngd-msgrow").count()) === initialMsgCount + 6, "n=" + (await page.locator(".ngd-msgrow").count()));
 
   // ---- 切换会话：每段对话各自记住档位 ----
   await page.locator(".ngd-sessionrow", { hasText: "雨夜的茶会" }).locator(".ngd-session-main").click();
-  await page.waitForFunction(() => document.querySelector(".ngd-lengthctl-range")?.value === "2", null, { timeout: 20000 });
-  await page.waitForTimeout(300);
-  check("切到另一段会话显示它自己的二档（不是原会话的一档）", (await page.locator(".ngd-lengthctl-range").inputValue()) === "2" && (await page.locator(".ngd-lengthctl-current").innerText()).trim() === "二档 · 1000–2000 字");
+  await page.waitForFunction(() => document.querySelector(".ngd-lengthpill-current")?.innerText.includes("二档 · 1000–2000 字"), null, { timeout: 20000 });
+  check("切到另一段会话显示它自己的二档（不是原会话的一档）", (await pillText()) === "二档 · 1000–2000 字", await pillText());
   await page.waitForFunction(() => document.querySelectorAll(".ngd-replyopt").length === 8, null, { timeout: 60000 });
   check("切换会话后自动为这段对话生成 8 条选项", (await page.locator(".ngd-replyopt").count()) === 8);
   await page.locator(".ngd-sessionrow", { hasText: "关于那封没寄出的信" }).locator(".ngd-session-main").click();
-  await page.waitForFunction(() => document.querySelector(".ngd-lengthctl-range")?.value === "1", null, { timeout: 20000 });
-  check("切回原会话仍是一档（按会话持久化）", (await page.locator(".ngd-lengthctl-current").innerText()).trim() === "一档 · 100–1000 字");
+  await page.waitForFunction(() => document.querySelector(".ngd-lengthpill-current")?.innerText.includes("一档 · 100–1000 字"), null, { timeout: 20000 });
+  check("切回原会话仍是一档（按会话持久化）", (await pillText()) === "一档 · 100–1000 字", await pillText());
   await page.waitForFunction(() => document.querySelectorAll(".ngd-replyopt").length === 8, null, { timeout: 60000 });
   check("切回原会话后为当前轮显示选项", (await page.locator(".ngd-replyopt").count()) === 8);
+
+  // ---- 新对话：开场白不自动生成选项，只有小按钮 ----
+  const optBeforeNewSession = optionBodies.length;
+  await page.locator(".ngd-textbtn.gold", { hasText: "新对话" }).first().click();
+  await page.waitForFunction(() => document.querySelectorAll(".ngd-msgrow").length === 1, null, { timeout: 30000 });
+  await page.waitForSelector(".ngd-replyopts-startbtn", { timeout: 15000 });
+  await page.waitForTimeout(1300);
+  check("新会话只有开场白：不自动请求回复选项", optionBodies.length === optBeforeNewSession && (await page.locator(".ngd-replyopt").count()) === 0, "optionReqs=" + (optionBodies.length - optBeforeNewSession));
+  check("开场白时显示小按钮「生成回复选项」", (await page.locator(".ngd-replyopts-startbtn").count()) === 1 && norm(await page.locator(".ngd-replyopts-startbtn").innerText()).includes("生成回复选项"));
+  check("新会话默认二档", (await pillText()) === "二档 · 1000–2000 字", await pillText());
+  await page.screenshot({ path: "/tmp/ngplus-replyqa-04-greeting-start.png" });
+  await page.locator(".ngd-replyopts-startbtn").click();
+  await waitFor(() => optionBodies.length > optBeforeNewSession, 15000, "greeting generate request");
+  await page.waitForFunction(() => document.querySelectorAll(".ngd-replyopt").length === 8, null, { timeout: 30000 });
+  check("点按钮后为开场白生成 8 条选项", (await page.locator(".ngd-replyopt").count()) === 8 && (await page.locator(".ngd-replyopts-startbtn").count()) === 0);
+  check("开场白生成请求 force=false", optionBodies[optBeforeNewSession]?.force === false);
+  // 开场白生成的选项也能收起 / 展开
+  await page.locator(".ngd-replyopts-collapse").click();
+  await page.waitForSelector(".ngd-replyopts-collapsedbar", { timeout: 5000 });
+  check("开场白选项也可收起", (await page.locator(".ngd-replyopt").count()) === 0 && (await page.locator(".ngd-replyopts-collapsedbar").count()) === 1);
+  await page.locator(".ngd-replyopts-collapsedbar").click();
+  await page.waitForFunction(() => document.querySelectorAll(".ngd-replyopt").length === 8, null, { timeout: 5000 });
+  check("开场白选项再点可展开", (await page.locator(".ngd-replyopt").count()) === 8);
+
+  // 点开场白选项开始第一轮 → 会长回复后应恢复自动生成新选项
+  const optTextStart = await page.locator(".ngd-replyopt-text").first().innerText();
+  const chatBeforeStart = chatBodies.length;
+  const optBeforeFirstReply = optionBodies.length;
+  await page.locator(".ngd-replyopt").first().click();
+  await waitFor(() => chatBodies.length > chatBeforeStart, 8000, "chat request after greeting option");
+  const bodyStart = chatBodies[chatBeforeStart];
+  check("开场白点选项发送：带 replyLengthTier=2 且文本匹配", bodyStart?.replyLengthTier === 2 && bodyStart?.message === optTextStart, JSON.stringify({ tier: bodyStart?.replyLengthTier }));
+  await page.waitForFunction(() => document.querySelectorAll(".ngd-msgrow").length === 3, null, { timeout: 45000 });
+  await page.waitForFunction(() => document.querySelectorAll(".ngd-replyopt").length === 8 && !document.querySelector(".ngd-replyopts-state"), null, { timeout: 45000 });
+  check("开场白后聊了一轮：会长回复后自动生成新选项", optionBodies.length > optBeforeFirstReply && (await page.locator(".ngd-replyopt").count()) === 8, "newReq=" + (optionBodies.length - optBeforeFirstReply));
+  const countStart = nonWs(await page.locator(".ngd-msgrow.is-master .ngd-bubble").last().innerText());
+  check("新会话首轮二档回复字数在 1000–2000 之间", countStart >= 1000 && countStart <= 2000, "count=" + countStart);
+  await page.screenshot({ path: "/tmp/ngplus-replyqa-05-greeting-after-reply.png" });
 
   // ---- 任务模式隐藏 ----
   await page.locator(".ngd-modeswitch-item").filter({ hasText: "任务" }).click();
   await page.waitForTimeout(600);
-  check("切到任务模式后隐藏字数滑动条", (await page.locator(".ngd-lengthctl").count()) === 0);
+  check("切到任务模式后隐藏字数胶囊", (await page.locator(".ngd-lengthpill").count()) === 0);
   check("切到任务模式后隐藏回复选项", (await page.locator(".ngd-replyopts").count()) === 0);
 
   check("console errors = 0", errs.length === 0, errs.slice(0, 4).join(" || "));
