@@ -70,7 +70,15 @@ const server = http.createServer((req, res) => {
       replyKind = "tier-" + (lengthMatch[1] + "-" + lengthMatch[2]);
       replyText = makeLengthReply(Number(lengthMatch[1]), Number(lengthMatch[2]));
     }
-    log({ event: "reply", kind: replyKind, replyLen: replyText.length, stream: Boolean(parsed.stream) });
+    log({
+      event: "reply",
+      kind: replyKind,
+      replyLen: replyText.length,
+      stream: Boolean(parsed.stream),
+      worldHit: promptBlob.includes("二周目协会是一间只为"),
+      worldRule: promptBlob.includes("本轮特意提高世界书设定的参与比例"),
+      contextFirst: promptBlob.includes("【最高权重 · 最近对话（以上文为主）】"),
+    });
     if (parsed.stream) {
       res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
       const send = (obj) => res.write("data: " + JSON.stringify(obj) + "\n\n");

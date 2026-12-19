@@ -1,9 +1,13 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { generateText, type LanguageModel } from "ai";
+import { createHash } from "node:crypto";
 import type { Db } from "../db";
 import { chatLog, chatSessions, masters } from "../db/schema";
 import { modelFromDb } from "../modelConfig";
 import { parseCard } from "../cards";
+import { getUserPersona } from "../userPersona";
+import { activateWorldBook, activatedWorldBookText, listWorldBookEntries } from "../worldbook";
+import { expandReplyMacros } from "./prompts";
 import type { ReplyOption } from "@/components/chat/types";
 
 /**
@@ -19,6 +23,8 @@ import type { ReplyOption } from "@/components/chat/types";
 export const REPLY_OPTION_MIN = 6;
 export const REPLY_OPTION_MAX = 8;
 export const REPLY_OPTION_BASE_STYLES = ["正常", "搞怪", "幽默", "神人", "调情", "流氓"] as const;
+/** 回复选项的世界书预算：比聊天默认 1500 高一倍，提高世界书参与比例。 */
+export const REPLY_OPTIONS_WORLD_BOOK_BUDGET_TOKENS = 3000;
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const CACHE_MAX = 80;
@@ -39,6 +45,11 @@ export function buildReplyOptionsSystemPrompt(): string {
   return [
     "你是《二周目协会》互动小说的「回复选项编剧」。任务：根据最近对话和会长（角色）的最新发言，替玩家（user）写 6–8 条可以直接发送的回复选项。",
     "",
+    "【内容权重 · 必须遵守】",
+    "· 以上文对话（尤其最新一条会长发言）为最主要依据：每条选项都要接住当前情境、语气与未说完的话，不得脱离当前对话。",
+    "· 本轮特意提高世界书设定的参与比例：明显更多地运用【世界书设定】里的身份、关系、规矩、地点、信物、往事或语言习惯，自然融进每条回复的措辞、态度与行动（约三分之一的信息密度来自世界书，但不得压过当前对话）。",
+    "· 若世界书与当前对话冲突，以上文当前情境为准；世界书没提到的不要强行编造，也不要整段照抄设定原文。",
+    "",
     "硬性规则：",
     "1. 前 6 条必须按顺序使用这些风格标签：「正常」「搞怪」「幽默」「神人」「调情」「流氓」。前 6 条必须全部给出，顺序不变。",
     "2. 可以再追加 1–2 条（总共最多 8 条），style 按当前场景自由写新的行为或说话方式（如：主动、温柔、直球、抽象、阴阳怪气、病娇、撒娇、试探、退缩）。",
@@ -55,12 +66,16 @@ export function buildReplyOptionsUserPrompt(input: {
   masterName: string;
   cardSummary?: string;
   transcript: string;
+  worldBook?: string;
   fresh?: boolean;
 }): string {
   const parts = [
     "【会长】" + input.masterName,
-    input.cardSummary ? "【角色卡摘要】\n" + input.cardSummary : "",
-    "【最近对话】\n" + input.transcript,
+    "【最高权重 · 最近对话（以上文为主）】\n" + input.transcript,
+    input.worldBook
+      ? "【高权重 · 世界书设定（本轮提高参与比例，请自然融入每条回复选项）】\n" + input.worldBook
+      : "",
+    input.cardSummary ? "【角色卡摘要（补充）】\n" + input.cardSummary : "",
     input.fresh
       ? "【换一批】这是一次重新生成。请换明显不同的角度和措辞（更大胆或更冷门），不要复读常见套路。"
       : "",
@@ -185,15 +200,6 @@ export async function generateReplyOptions(
   if (!last) throw new Error("这段对话还没有内容。");
   if (last.role !== "master") throw new Error("等会长回复这一轮后，再看看新的回复选项。");
 
-  const cacheKey = [userId, sessionId, last.id].join(":");
-  const now = opts.now ?? Date.now();
-  if (!opts.force) {
-    const hit = optionsCache.get(cacheKey);
-    if (hit && now - hit.at < CACHE_TTL_MS) {
-      return { forMessageId: last.id, options: hit.options.map((o) => ({ ...o })) };
-    }
-  }
-
   const master = db.select().from(masters).where(eq(masters.id, session.masterId)).get();
   if (!master) throw new Error("找不到这位会长。");
   const persona = parseCard(master.personaJson);
@@ -212,6 +218,46 @@ export async function generateReplyOptions(
     })
     .join("\n");
 
+  // 世界书：把最近 10 条完整对话 + 会长卡一起当扫描上下文（聊天默认只看末尾几条），
+  // 预算提高到 3000 tokens，让回复选项明显更多地用上世界书设定。
+  const worldEntries = listWorldBookEntries(db, userId, session.masterId);
+  let worldBookText = "";
+  if (worldEntries.length > 0) {
+    const scanContext = [
+      "会长：" + master.name,
+      cardSummary,
+      ...rows.map((r) => (r.role === "user" ? "你：" : master.name + "：") + r.content),
+    ]
+      .filter((s) => s.trim().length > 0)
+      .join("\n")
+      .slice(0, 24000);
+    const activation = activateWorldBook(worldEntries, {
+      messages: [{ role: "user", content: scanContext }],
+      budgetTokens: REPLY_OPTIONS_WORLD_BOOK_BUDGET_TOKENS,
+      recursive: true,
+    });
+    const rawWorld = activatedWorldBookText(activation).trim();
+    if (rawWorld) {
+      worldBookText = expandReplyMacros(rawWorld, master.name, getUserPersona(db).name).slice(0, 6500);
+    }
+  }
+
+  // 缓存键带上角色卡/世界书指纹：世界书或会长卡改了以后，同一最新消息也会重新生成。
+  const worldFingerprint = createHash("sha1")
+    .update(cardSummary)
+    .update("\u0000")
+    .update(worldBookText)
+    .digest("hex")
+    .slice(0, 16);
+  const cacheKey = [userId, sessionId, last.id, worldFingerprint].join(":");
+  const now = opts.now ?? Date.now();
+  if (!opts.force) {
+    const hit = optionsCache.get(cacheKey);
+    if (hit && now - hit.at < CACHE_TTL_MS) {
+      return { forMessageId: last.id, options: hit.options.map((o) => ({ ...o })) };
+    }
+  }
+
   const model = opts.model ?? modelFromDb(db);
   const result = await generateText({
     model,
@@ -220,6 +266,7 @@ export async function generateReplyOptions(
       masterName: master.name,
       cardSummary,
       transcript,
+      worldBook: worldBookText,
       fresh: Boolean(opts.force),
     }),
     temperature: opts.force ? 1.0 : 0.95,

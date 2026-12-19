@@ -5,6 +5,7 @@ import type { Db } from "../../src/server/db";
 import { chatLog, saves } from "../../src/server/db/schema";
 import { ensureActiveSession, getSession } from "../../src/server/chatSessions";
 import { loadHistory } from "../../src/server/llm/promptContext";
+import { assignBook, createBook, replaceBookEntries } from "../../src/server/worldbook";
 import {
   __resetReplyOptionsCache,
   buildReplyOptionsSystemPrompt,
@@ -142,6 +143,45 @@ describe("generateReplyOptions", () => {
     const r = await generateReplyOptions(db, userId, sessionId, { model: llm3.model });
     expect(r.forMessageId).toBe("ro-m2");
     expect(llm3.calls).toHaveLength(1);
+  });
+
+  it("注入世界书（常驻 + 上文关键词），并声明最近对话最高权重、提高世界书参与比例", async () => {
+    const book = createBook(db, userId, "回复选项世界书");
+    replaceBookEntries(db, userId, book, [
+      { keys: [], constant: true, content: "WORLD_CONST：协会的灯永远为夜归人亮着。" },
+      { keys: ["舍不得"], content: "WORLD_KEY：薇拉最怕听见别人说「舍不得」。" },
+      { keys: ["绝不会命中的词"], content: "WORLD_OFF：这条不该出现在上下文里。" },
+    ]);
+    assignBook(db, userId, masterId, book);
+    const llm = new ScriptedModel([text(OPTION_JSON)]);
+    await generateReplyOptions(db, userId, sessionId, { model: llm.model });
+    const prompt = llm.calls[0].system + "\n" + llm.calls[0].messages.map((m) => m.text).join("\n");
+    expect(prompt).toContain("WORLD_CONST");
+    expect(prompt).toContain("WORLD_KEY");
+    expect(prompt).not.toContain("WORLD_OFF");
+    expect(prompt).toContain("以上文对话（尤其最新一条会长发言）为最主要依据");
+    expect(prompt).toContain("本轮特意提高世界书设定的参与比例");
+    expect(prompt.indexOf("【最高权重 · 最近对话（以上文为主）】")).toBeLessThan(prompt.indexOf("【高权重 · 世界书设定"));
+  });
+
+  it("世界书修改后，同一最新消息会重新生成（缓存指纹包含世界书）", async () => {
+    const book = createBook(db, userId, "改书测试");
+    replaceBookEntries(db, userId, book, [{ keys: [], constant: true, content: "OLD_WORLD_BEFORE" }]);
+    assignBook(db, userId, masterId, book);
+    const llm1 = new ScriptedModel([text(OPTION_JSON)]);
+    await generateReplyOptions(db, userId, sessionId, { model: llm1.model });
+    expect(llm1.calls).toHaveLength(1);
+    const llm2 = new ScriptedModel([text(ALT_JSON)]);
+    await generateReplyOptions(db, userId, sessionId, { model: llm2.model });
+    expect(llm2.calls).toHaveLength(0);
+
+    replaceBookEntries(db, userId, book, [{ keys: [], constant: true, content: "NEW_WORLD_AFTER" }]);
+    const llm3 = new ScriptedModel([text(OPTION_JSON)]);
+    await generateReplyOptions(db, userId, sessionId, { model: llm3.model });
+    expect(llm3.calls).toHaveLength(1);
+    const prompt3 = llm3.calls[0].system + "\n" + llm3.calls[0].messages.map((m) => m.text).join("\n");
+    expect(prompt3).toContain("NEW_WORLD_AFTER");
+    expect(prompt3).not.toContain("OLD_WORLD_BEFORE");
   });
 
   it("最新一条是用户消息时拒绝；没有消息时也拒绝", async () => {

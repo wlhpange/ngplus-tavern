@@ -829,10 +829,6 @@ export default function HomePage() {
   const activeQuests = quests.filter((q) => q.status === "active" || q.status === "proposed" || q.status === "overdue").slice(0, 3);
 
   const showTyping = sendingHere || (serverPending && !sendingHere);
-  const hasUserMessage = useMemo(
-    () => (items ?? []).some((it) => it.type === "message" && it.message.role === "user"),
-    [items],
-  );
   const lastChatMessage = useMemo(() => {
     if (mode !== "chat" || !items) return null;
     for (let i = items.length - 1; i >= 0; i--) {
@@ -843,12 +839,14 @@ export default function HomePage() {
   }, [items, mode]);
   const lastChatMessageSig = lastChatMessage ? lastChatMessage.id + "|" + lastChatMessage.role : "";
   const replyOptionsForCurrent = replyOptions && lastChatMessage && replyOptions.forMessageId === lastChatMessage.id ? replyOptions : null;
-  // 刚进酒馆/新会话只有开场白时：不自动请求选项，只给一个小按钮，点了再生成。
-  const greetingAwaitingOptions =
+  // 不再自动生成：只要最新一条是会长回复、且当前没有对应选项/加载/错误，就显示小按钮；
+  // 每次都必须由用户点「生成回复选项」后才按当前上下文生成。
+  const lastMessageIsMaster =
     mode === "chat" &&
     items !== null &&
-    !hasUserMessage &&
-    Boolean(lastChatMessage && lastChatMessage.role === "master" && !lastChatMessage.id.startsWith("local_")) &&
+    Boolean(lastChatMessage && lastChatMessage.role === "master" && !lastChatMessage.id.startsWith("local_"));
+  const replyOptionsButtonVisible =
+    lastMessageIsMaster &&
     !replyOptionsForCurrent &&
     !replyOptionsLoading &&
     !replyOptionsError;
@@ -937,25 +935,18 @@ export default function HomePage() {
     }
   }, [applyReplyOptions]);
 
-  // 每一轮会长回复落定后，自动按当前场景生成新的回复选项。
-  // 有用户消息后的会长回复才自动生成；只有开场白时留给「生成回复选项」按钮。
-  // 最新一条是用户消息 / 正在发送 / 切换会话时，收起并中止上一批。
+  // 不自动生成回复选项：切换会话/模式、最新消息变化（新回复、用户发言、删消息、换开场白）
+  // 时清掉上一批并中止请求；之后一律等用户点「生成回复选项」按钮再生成。
   useEffect(() => {
-    if (mode !== "chat" || !sessionId || items === null || !hasUserMessage || !lastChatMessage || lastChatMessage.role !== "master" || lastChatMessage.id.startsWith("local_")) {
-      replySeqRef.current += 1;
-      replyAbortRef.current?.abort();
-      replyAbortRef.current = null;
-      replyInFlightForRef.current = null;
-      replyOptionsRef.current = null;
-      setReplyOptions(null);
-      setReplyOptionsLoading(false);
-      setReplyOptionsError(null);
-      return;
-    }
-    if (replyOptionsRef.current?.forMessageId === lastChatMessage.id) return;
-    if (replyInFlightForRef.current === lastChatMessage.id) return;
-    void fetchReplyOptions(lastChatMessage.id, false);
-  }, [mode, sessionId, lastChatMessageSig, hasUserMessage, items === null, fetchReplyOptions]);
+    replySeqRef.current += 1;
+    replyAbortRef.current?.abort();
+    replyAbortRef.current = null;
+    replyInFlightForRef.current = null;
+    replyOptionsRef.current = null;
+    setReplyOptions(null);
+    setReplyOptionsLoading(false);
+    setReplyOptionsError(null);
+  }, [mode, sessionId, lastChatMessageSig, items === null]);
 
   // 切会话 / 切模式后默认展开选项；用户收起状态只在当前会话内保留。
   useEffect(() => {
@@ -974,7 +965,7 @@ export default function HomePage() {
     const el = scrollRef.current;
     if (!el || !positioned.current || !nearBottom.current) return;
     el.scrollTop = el.scrollHeight;
-  }, [replyOptionsForCurrent, replyOptionsLoading, replyOptionsError, replyOptionsCollapsed, hasUserMessage]);
+  }, [replyOptionsForCurrent, replyOptionsLoading, replyOptionsError, replyOptionsCollapsed, replyOptionsButtonVisible]);
 
   let lastDay = "";
   const listNodes: React.ReactNode[] = [];
@@ -1142,7 +1133,7 @@ export default function HomePage() {
                 ))}
               </div>
             ) : null}
-            {greetingAwaitingOptions ? (
+            {replyOptionsButtonVisible ? (
               <div className="ngd-replyopts-start">
                 <button
                   type="button"
@@ -1157,7 +1148,7 @@ export default function HomePage() {
                   <Sparkles size={12} strokeWidth={1.8} />
                   生成回复选项
                 </button>
-                <span className="ngd-replyopts-starthint">开场白不自动生成 · 点一下为它写几条回复</span>
+                <span className="ngd-replyopts-starthint">不自动生成 · 点一下按上文 + 世界书来写</span>
               </div>
             ) : null}
             {mode === "chat" && (replyOptionsLoading || replyOptionsError || replyOptionsForCurrent) ? (
