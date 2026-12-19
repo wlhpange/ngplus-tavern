@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "./db";
 import { chatSessions, chatLog, memory } from "./db/schema";
 import { deleteMemoriesForSessions } from "./memory";
+import { DEFAULT_REPLY_LENGTH_TIER, type ReplyLengthTier } from "../lib/chatReplyLength";
 
 /**
  * P10 聊天会话（酒馆式多会话）。
@@ -22,6 +23,8 @@ export interface ChatSession {
   updatedAt: number;
   /** 该会话的消息条数（列表展示用） */
   messageCount: number;
+  /** 酒馆回复字数档位（每段会话独立） */
+  replyLengthTier: ReplyLengthTier;
 }
 
 /** 某会长当前的会话列表（不含已归档），按最近更新倒序 */
@@ -46,6 +49,7 @@ export function listSessions(db: Db, userId: string, masterId: string): ChatSess
       createdAt: s.createdAt,
       updatedAt: s.updatedAt,
       messageCount: countMessages(db, userId, s.id),
+      replyLengthTier: (s.replyLengthTier ?? DEFAULT_REPLY_LENGTH_TIER) as ReplyLengthTier,
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -73,6 +77,7 @@ export function getSession(db: Db, userId: string, sessionId: string): ChatSessi
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
     messageCount: countMessages(db, userId, s.id),
+    replyLengthTier: (s.replyLengthTier ?? DEFAULT_REPLY_LENGTH_TIER) as ReplyLengthTier,
   };
 }
 
@@ -81,11 +86,12 @@ export function createSession(
   userId: string,
   masterId: string,
   title = "新的对话",
+  replyLengthTier: ReplyLengthTier = DEFAULT_REPLY_LENGTH_TIER,
 ): string {
   const id = randomUUID();
   const now = Date.now();
   db.insert(chatSessions)
-    .values({ id, userId, masterId, title: title.trim() || "新的对话", scene: null, createdAt: now, updatedAt: now })
+    .values({ id, userId, masterId, title: title.trim() || "新的对话", scene: null, createdAt: now, updatedAt: now, replyLengthTier })
     .run();
   return id;
 }
@@ -94,6 +100,21 @@ export function renameSession(db: Db, userId: string, sessionId: string, title: 
   const res = db
     .update(chatSessions)
     .set({ title: title.trim().slice(0, 40) || "未命名对话", updatedAt: Date.now() })
+    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
+    .run();
+  return res.changes > 0;
+}
+
+/** 更新某段对话的回复字数档位（不触碰 updatedAt，避免把会话顶到最前）。 */
+export function setSessionReplyLengthTier(
+  db: Db,
+  userId: string,
+  sessionId: string,
+  tier: ReplyLengthTier,
+): boolean {
+  const res = db
+    .update(chatSessions)
+    .set({ replyLengthTier: tier })
     .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
     .run();
   return res.changes > 0;

@@ -9,7 +9,8 @@ import {
 } from "@/server/llm/pending";
 import { modelFromDb } from "@/server/modelConfig";
 import type { ChatMode } from "@/server/records";
-import { ensureActiveSession, getSession } from "@/server/chatSessions";
+import { ensureActiveSession, getSession, setSessionReplyLengthTier } from "@/server/chatSessions";
+import { DEFAULT_REPLY_LENGTH_TIER, parseReplyLengthTier, type ReplyLengthTier } from "@/lib/chatReplyLength";
 import { getChatMasterId } from "@/server/masters";
 import { loadHomeData } from "@/server/homeData";
 import { saves } from "@/server/db/schema";
@@ -74,17 +75,20 @@ export async function POST(req: NextRequest) {
   let mode: ChatMode;
   let action: string | undefined;
   let sessionId: string | undefined;
+  let replyLengthTierInput: unknown;
   try {
     const body = (await req.json()) as {
       message?: unknown;
       mode?: unknown;
       action?: unknown;
       sessionId?: unknown;
+      replyLengthTier?: unknown;
     };
     message = typeof body.message === "string" ? body.message.trim() : "";
     mode = parseMode(body.mode);
     action = typeof body.action === "string" ? body.action : undefined;
     sessionId = typeof body.sessionId === "string" ? body.sessionId : undefined;
+    replyLengthTierInput = body.replyLengthTier;
   } catch {
     return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
   }
@@ -119,6 +123,17 @@ export async function POST(req: NextRequest) {
     chatSessionId = sid;
   }
 
+  // 酒馆回复字数档位：请求携带优先（每次发送即时生效），否则用会话保存的档位。
+  let replyLengthTier: ReplyLengthTier | undefined;
+  if (mode === "chat" && chatSessionId) {
+    const chatSession = getSession(db, userId, chatSessionId);
+    const requestedTier = parseReplyLengthTier(replyLengthTierInput);
+    replyLengthTier = requestedTier ?? chatSession?.replyLengthTier ?? DEFAULT_REPLY_LENGTH_TIER;
+    if (requestedTier && chatSession && requestedTier !== chatSession.replyLengthTier) {
+      setSessionReplyLengthTier(db, userId, chatSessionId, requestedTier);
+    }
+  }
+
   const encoder = new TextEncoder();
   const pendingScope = mode === "chat" ? chatSessionId : activeMasterId(db, userId);
   const pendingK = pendingKey(userId, mode, pendingScope);
@@ -141,6 +156,7 @@ export async function POST(req: NextRequest) {
           const result = await runChatConversation(db, userId, message, chatSessionId!, {
             model: modelFromDb(db),
             onEvent: send,
+            replyLengthTier: replyLengthTier ?? DEFAULT_REPLY_LENGTH_TIER,
           });
           send({
             type: "done",

@@ -1,6 +1,7 @@
 import type { LanguageModel } from "ai";
 import type { SettlementReviewer, MemoryReviewer, MemoryExtractor } from "./reviewer";
 import type { ToolContext } from "./tools";
+import type { ReplyLengthTier } from "@/lib/chatReplyLength";
 
 /** 单轮对话工具调用循环上限（防失控） */
 export const MAX_TOOL_ROUNDS = 5;
@@ -48,4 +49,6 @@ export interface ConversationOptions {
    * （走判定模型，无 key 自动关闭）；null = 显式禁用。
    */
   memoryExtractor?: MemoryExtractor | null;
+  /** 酒馆回复字数档位（仅 chat 管线使用；不传保持旧行为/旧 8000 上限）。 */
+  replyLengthTier?: ReplyLengthTier;
 }

@@ -34,6 +34,8 @@ const COLUMN_MIGRATIONS: { table: string; column: string; ddl: string }[] = [
   { table: "memory", column: "enabled", ddl: "ALTER TABLE memory ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1" },
   // P12 酒馆对话记忆：session_id 非空表示该条只属于这段对话
   { table: "memory", column: "session_id", ddl: "ALTER TABLE memory ADD COLUMN session_id TEXT" },
+  // 2026-12-20 酒馆回复字数档位：1=100–1000，2=1000–2000，3=2000–5000
+  { table: "chat_sessions", column: "reply_length_tier", ddl: "ALTER TABLE chat_sessions ADD COLUMN reply_length_tier INTEGER NOT NULL DEFAULT 2" },
 ];
 
 export function applyMigrations(sqlite: Database.Database): void {

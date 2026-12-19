@@ -1,4 +1,5 @@
 import type { CharacterSummary } from "../character";
+import type { ReplyLengthTier } from "@/lib/chatReplyLength";
 
 /**
  * 系统提示词五层骨架（ 动态组装）
@@ -403,6 +404,8 @@ export interface ChatPromptContext {
   userPersona?: string;
   /** 冒险者名字（{{user}} 宏替换用；不填则保留宏原样） */
   userName?: string;
+  /** 酒馆回复字数档位（1–3）；提供时由末尾硬性字数规则接管旧 2k~5k 建议 */
+  replyLengthTier?: ReplyLengthTier;
 }
 
 /**
@@ -493,6 +496,18 @@ export const R18_POST_RULES = [
   "</general-rules>",
 ].join("\n");
 
+/**
+ * 2026-12-20：启用回复字数档位时，去掉 R18 这段写死的 2k~5k 字数建议，
+ * 改由 system prompt 最末尾的【本轮回复字数】硬性规则接管（避免前后冲突）。
+ */
+export function buildR18PostRules(replyLengthTier?: ReplyLengthTier): string {
+  if (!replyLengthTier) return R18_POST_RULES;
+  return R18_POST_RULES.replace(
+    /\n- In-character reply length[^\n]*/,
+    "\n- In-character reply length: follow the 【本轮回复字数】 rule appended at the end of this prompt.",
+  );
+}
+
 /** [聊天·演出层] 自由 RP 的说话方式（与任务模式的反 AI 腔硬约束解耦） */
 export function buildChatStyleLayer(): string {
   return [
@@ -536,7 +551,7 @@ export function buildChatPrompt(ctx: ChatPromptContext): string {
   expand(persona.post_history_instructions?.trim() ?? ""),
   // Post-History / Jailbreak 位：R18 开启时在 PHI 之后追加附加规则（2k~5k 字）
   ctx.adultContent === true
-    ? expand(R18_POST_RULES)
+    ? expand(buildR18PostRules(ctx.replyLengthTier))
     : "",
   ]
   .filter((s) => s.length > 0)

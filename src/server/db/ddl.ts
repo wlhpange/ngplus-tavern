@@ -132,7 +132,8 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
   scene TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  archived_at INTEGER
+  archived_at INTEGER,
+  reply_length_tier INTEGER NOT NULL DEFAULT 2
 );
 
 CREATE TABLE IF NOT EXISTS titles (

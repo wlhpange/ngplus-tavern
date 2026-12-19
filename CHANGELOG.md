@@ -1,5 +1,14 @@
 # 更新日志
 
+## 回复字数三档 + AI 风月式回复选项 — 2026-12-20
+
+- **酒馆回复字数三档滑动条**：酒馆输入框下方新增「本轮回复字数」滑动条 + 三档刻度——一档 100–1000 字（轻聊）、二档 1000–2000 字（标准，默认）、三档 2000–5000 字（长篇）；只显示在酒馆模式，任务模式隐藏。档位**按每段会话独立保存**（`chat_sessions.reply_length_tier`，默认 2，刷新 / 重启仍在）：滑到某档立即串行合并保存（`POST /api/chat/sessions {action:"setLengthTier", sessionId, replyLengthTier}`，并统一使用 `getChatMasterId` 支持独立聊天会长），每次发送（手动输入或点回复选项）都在 `/api/chat` body 带 `replyLengthTier`，未带则用会话保存值并同步存库。
+- **「严格」执行字数档位**：新增前后端共享模块 `src/lib/chatReplyLength.ts`（三档范围、去空白后的字符数含标点、规则与超长句末截断 `clampReplyToMax`）；`chatTurn.ts` 在 system prompt 最末尾追加【本轮回复字数 · 最高优先级】硬规则，开启档位时 `buildR18PostRules` 去掉旧的 "2,000 to 5,000" 建议，并按档设 `maxOutputTokens`（2048 / 4096 / 8000）。回复先展开卡宏再计字数，超出档位区间**自动重写一次**（流式先发 reset 清空草稿再重试，重试提示带上次实际字数）；重试后若仍超出上限则按完整句末确定性收束到上限内（不无限重试）。不传 `replyLengthTier` 的旧调用保持原行为。
+- **AI 风月式「回复选项」**：每轮会长回复后按当前场景自动生成 6–8 条玩家回复选项（A–H）：前 6 条风格与顺序固定为 正常 / 搞怪 / 幽默 / 神人 / 调情 / 流氓，可再加 1–2 条（如 主动 / 温柔 / 直球 / 抽象 / 阴阳怪气 / 病娇）；每条 15–120 字、玩家第一人称、可直接发送、不替会长演反应。服务端 `src/server/llm/replyOptions.ts` 取本会话最近 10 条 user/master（最新会长消息放宽到 4200 字，前几条 700 / 350 截断）+ 会长角色卡 scenario/description 摘要，普通 `generateText` + JSON 文本解析（不用 `generateObject`，兼容 OpenAI 兼容渠道；允许 json 代码围栏 / 前后说明，清洗 `A.` / `A：` 前缀、去重，少于 4 条报错）；30 分钟内存缓存（`userId:sessionId:最新会长消息 id`），`force=true` 为「换一批」。
+- **回复选项 API 与界面**：新增 `POST /api/chat/reply-options {sessionId, force?}` → `{ok, forMessageId, options:[{style,text}]}`；最新一条不是会长回复时 400 中文错误（如「等会长回复这一轮后，再看看新的回复选项。」）。HomePage 在最后一条为会长回复时自动拉取（加载态 / 错误 + 重试），两列卡片显示字母、风格彩色标签与正文；点任意一条直接走普通 `/api/chat` 发送并沿用当前字数档位，右上「换一批」；发送中 / 最后一条是用户 / 切到任务模式时隐藏并中止旧请求；换会话自动按新会话档位与最新会长消息刷新，兼容宽屏。
+- **同毫秒排序修复**：user + master 两条消息常常同一毫秒，原先按 `createdAt` + 随机 UUID 取「最新」会随机把 user 当最新，导致刚回复完选项接口报「等会长回复这一轮后」。`loadHistory`、`extractChatMemories`、`replyOptions`、`darkScenes`、`records` 取消息及开场白查找统一加 SQLite `rowid` 次序 tie-break（`desc(createdAt), desc(rowid)` 等），保证同毫秒 user→master 顺序，并补同刻单测。
+- **验证 / 构建 / 截图**：新增 `tests/server/chatReplyLength.test.ts`（14 条）、`tests/server/replyOptions.test.ts`（8 条），含三档边界 / 解析 / 字数统计 / 超长句末收束、R18 旧句覆盖、会话持久化、超短自动重试与流式 reset、不传档位旧行为、JSON 解析与风格补全、缓存 / force / 最新非会长拒绝、同毫秒 `loadHistory` 顺序；全量 **55 个测试文件 / 556 条**全过，tsc 0 错。新增 `scripts/qa-reply-length-options.mjs`（Playwright Electron + `mock-openai-server.mjs` 扩展：选项返回 8 条 JSON、按档回复 550 / 1500 / 3500 字并分块流式），demo 数据副本 E2E **33/33 PASS，console errors 0**：默认二档、8 条 A–H 风格正确、换一批 force、三档 3500 字 / 一档 550 字 / 二档手动 1500 字且 body.replyLengthTier 正确、按会话独立档位切换（切到「雨夜的茶会」显示自己的二档并自动出 8 条选项，切回仍是一档）、改一档刷新后仍为一档、任务模式隐藏、消息数 7→13。新截图 `docs/screenshots/desktop/20-reply-controls.jpg`；构建安装 `/Applications/二周目协会.app` **2.0.0 (2026122002)**。
+
 ## 暗面图库管理 + 移除消息级配图 — 2026-12-20
 
 - **移除酒馆/任务消息泡下的「为这一幕配图」**：删掉 MessageRow 的按钮、消息图显示、「正在作画」以及 HomePage 的 sceneBusy/scenePreparing/generateScene 轮询与 scene 请求分支；请求预览弹层现在只服务暗面「生成当前暗面场景」。旧 11 张消息配图（`data/scenes/`）与 chat_log 记录保留不删，只是不再显示；`/api/chat/image` 旧路由保留兼容、前台不再调用。设置里「开启情景配图」开关及测试生图对 `image.enabled` 的依赖移除；设置栏「情景配图」→「配图与暗面」，文案改为暗面专属。

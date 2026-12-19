@@ -27,10 +27,13 @@ import type {
   ImageRequestDraft,
   ImageRequestEdits,
   Mode,
+  ReplyOption,
+  ReplyOptionsResponse,
   TimelineItem,
 } from "./types";
 import { dayKey, itemKey, itemTime, mergeItems } from "@/components/chat/timeline";
 import { ATTR_LABEL } from "@/lib/labels";
+import { DEFAULT_REPLY_LENGTH_TIER, type ReplyLengthTier } from "@/lib/chatReplyLength";
 import {
   Avatar,
   Btn,
@@ -52,6 +55,7 @@ import {
 } from "./HomeMessageParts";
 import { DarkSceneGalleryModal } from "./DarkSceneGallery";
 import { ImageRequestModal } from "./ImageRequestModal";
+import { ReplyLengthSlider, ReplyOptionsPanel } from "./ReplyControls";
 
 const MODE_KEY = "ngplus.chat.mode";
 const PORTRAIT_SIDE_KEY = "ngplus.portrait.side";
@@ -104,6 +108,10 @@ export default function HomePage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
   const [greeting, setGreeting] = useState<{ greetings: string[]; currentIndex: number } | null>(null);
+  const [replyLengthTier, setReplyLengthTier] = useState<ReplyLengthTier>(DEFAULT_REPLY_LENGTH_TIER);
+  const [replyOptions, setReplyOptions] = useState<{ forMessageId: string; options: ReplyOption[] } | null>(null);
+  const [replyOptionsLoading, setReplyOptionsLoading] = useState(false);
+  const [replyOptionsError, setReplyOptionsError] = useState<string | null>(null);
   const [activeChatMasterId, setActiveChatMasterId] = useState<string | null>(null);
   const [userSpoke, setUserSpoke] = useState(false);
   const [masterName, setMasterName] = useState("会长");
@@ -146,12 +154,21 @@ export default function HomePage() {
   const timelineSeqRef = useRef(0);
   const sendingRef = useRef(false);
   const sendTargetRef = useRef<{ mode: Mode; sessionId: string | null } | null>(null);
+  const replyOptionsRef = useRef<{ forMessageId: string; options: ReplyOption[] } | null>(null);
+  const replySeqRef = useRef(0);
+  const replyAbortRef = useRef<AbortController | null>(null);
+  const replyInFlightForRef = useRef<string | null>(null);
+  const replyLastForceRef = useRef(false);
+  const replyLengthTierRef = useRef<ReplyLengthTier>(replyLengthTier);
+  const tierSavingRef = useRef(false);
+  const tierPendingSaveRef = useRef<{ sid: string; tier: ReplyLengthTier } | null>(null);
   modeRef.current = mode;
   sessionRef.current = sessionId;
   itemsRef.current = items;
   masterNameRef.current = masterName;
   showJumpRef.current = showJump;
   sendingRef.current = sending;
+  replyLengthTierRef.current = replyLengthTier;
 
   const sendingHere = sending && sendingCtx?.mode === mode && sendingCtx?.sessionId === sessionId;
   const busy = sending || serverPending;
@@ -245,6 +262,7 @@ export default function HomePage() {
         if (!since) setUserSpoke((d.messages ?? []).some((m2) => m2.role === "user"));
         if (d.sessionId !== undefined) setSessionId(d.sessionId ?? null);
         if (d.sessions) setSessions(d.sessions);
+        if (!d.incremental && d.replyLengthTier !== undefined) setReplyLengthTier(d.replyLengthTier);
         setServerPending(Boolean(d.pending));
       })
       .catch(() => {
@@ -689,7 +707,16 @@ export default function HomePage() {
 
   const send = useCallback(async (text: string): Promise<boolean> => {
     const value = text.trim();
-    if (!value || sending || serverPending || itemsRef.current === null) return false;
+    if (!value || sendingRef.current || sending || serverPending || itemsRef.current === null) return false;
+    // 发送即刻收起上一轮回复选项；新会长回复落定后会自动生成新一批。
+    replySeqRef.current += 1;
+    replyAbortRef.current?.abort();
+    replyAbortRef.current = null;
+    replyInFlightForRef.current = null;
+    replyOptionsRef.current = null;
+    setReplyOptions(null);
+    setReplyOptionsLoading(false);
+    setReplyOptionsError(null);
     const m = mode;
     const sess = sessionId;
     sendingRef.current = true;
@@ -710,7 +737,7 @@ export default function HomePage() {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: value, mode: m, sessionId: sess }),
+        body: JSON.stringify({ message: value, mode: m, sessionId: sess, replyLengthTier }),
       });
       if (!res.ok || !res.body) {
         const d = (await res.json().catch(() => ({}))) as { error?: string };
@@ -791,7 +818,7 @@ export default function HomePage() {
       setSendingCtx(null);
       setStreamingReply("");
     }
-  }, [sending, serverPending, mode, sessionId, addNotices, ctx]);
+  }, [sending, serverPending, mode, sessionId, replyLengthTier, addNotices, ctx]);
 
   // MARK: derived render data
 
@@ -799,7 +826,135 @@ export default function HomePage() {
   const hiddenCount = Math.max(0, allItems.length - visibleCount);
   const shownItems = hiddenCount > 0 ? allItems.slice(hiddenCount) : allItems;
   const activeQuests = quests.filter((q) => q.status === "active" || q.status === "proposed" || q.status === "overdue").slice(0, 3);
+
   const showTyping = sendingHere || (serverPending && !sendingHere);
+  const lastChatMessage = useMemo(() => {
+    if (mode !== "chat" || !items) return null;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.type === "message") return it.message;
+    }
+    return null;
+  }, [items, mode]);
+  const lastChatMessageSig = lastChatMessage ? lastChatMessage.id + "|" + lastChatMessage.role : "";
+  const replyOptionsForCurrent = replyOptions && lastChatMessage && replyOptions.forMessageId === lastChatMessage.id ? replyOptions : null;
+
+  const handleReplyLengthTierChange = useCallback((next: ReplyLengthTier) => {
+    if (next === replyLengthTierRef.current) return;
+    replyLengthTierRef.current = next;
+    setReplyLengthTier(next);
+    const sid = sessionRef.current;
+    if (!sid) return;
+    tierPendingSaveRef.current = { sid, tier: next };
+    if (tierSavingRef.current) return;
+    tierSavingRef.current = true;
+    void (async () => {
+      try {
+        while (tierPendingSaveRef.current) {
+          const job = tierPendingSaveRef.current;
+          tierPendingSaveRef.current = null;
+          try {
+            const res = await fetch("/api/chat/sessions", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "setLengthTier", sessionId: job.sid, replyLengthTier: job.tier }),
+            });
+            if (!res.ok) {
+              const d = (await res.json().catch(() => null)) as { error?: string } | null;
+              throw new Error(d?.error ?? "字数档位没有保存。");
+            }
+          } catch (e) {
+            if (!tierPendingSaveRef.current) {
+              console.warn("[reply-length] 保存档位失败", e);
+              toast("字数档位没有保存成功；本次发送仍按所选档位生效（刷新后可能还原）。", "error");
+            }
+          }
+        }
+      } finally {
+        tierSavingRef.current = false;
+      }
+    })();
+  }, [toast]);
+
+  const applyReplyOptions = useCallback((next: { forMessageId: string; options: ReplyOption[] } | null) => {
+    replyOptionsRef.current = next;
+    setReplyOptions(next);
+  }, []);
+
+  const fetchReplyOptions = useCallback(async (forMessageId: string, force: boolean) => {
+    const sid = sessionRef.current;
+    if (!sid) return;
+    replyLastForceRef.current = force;
+    const seq = ++replySeqRef.current;
+    replyAbortRef.current?.abort();
+    const ac = new AbortController();
+    replyAbortRef.current = ac;
+    replyInFlightForRef.current = forMessageId;
+    setReplyOptionsLoading(true);
+    setReplyOptionsError(null);
+    if (force) applyReplyOptions(null);
+    try {
+      const res = await fetch("/api/chat/reply-options", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: sid, force }),
+        signal: ac.signal,
+      });
+      const d = (await res.json().catch(() => null)) as ReplyOptionsResponse | null;
+      if (seq !== replySeqRef.current) return;
+      if (!res.ok || !d?.ok || !Array.isArray(d.options) || d.options.length === 0) {
+        throw new Error(d?.error ?? "回复选项没写成，换一批试试。");
+      }
+      if (d.forMessageId && d.forMessageId !== forMessageId) {
+        replyInFlightForRef.current = null;
+        return;
+      }
+      applyReplyOptions({ forMessageId: d.forMessageId ?? forMessageId, options: d.options });
+      replyInFlightForRef.current = null;
+    } catch (e) {
+      if (seq !== replySeqRef.current) return;
+      if ((e as { name?: string } | null)?.name === "AbortError") return;
+      replyInFlightForRef.current = null;
+      replyOptionsRef.current = null;
+      setReplyOptions(null);
+      setReplyOptionsError(e instanceof Error && e.message ? e.message : "回复选项没写成，换一批试试。");
+    } finally {
+      if (seq === replySeqRef.current) setReplyOptionsLoading(false);
+    }
+  }, [applyReplyOptions]);
+
+  // 每一轮会长回复落定后，自动按当前场景生成新的回复选项。
+  // 最新一条是用户消息 / 正在发送 / 切换会话时，收起并中止上一批。
+  useEffect(() => {
+    if (mode !== "chat" || !sessionId || items === null || !lastChatMessage || lastChatMessage.role !== "master" || lastChatMessage.id.startsWith("local_")) {
+      replySeqRef.current += 1;
+      replyAbortRef.current?.abort();
+      replyAbortRef.current = null;
+      replyInFlightForRef.current = null;
+      replyOptionsRef.current = null;
+      setReplyOptions(null);
+      setReplyOptionsLoading(false);
+      setReplyOptionsError(null);
+      return;
+    }
+    if (replyOptionsRef.current?.forMessageId === lastChatMessage.id) return;
+    if (replyInFlightForRef.current === lastChatMessage.id) return;
+    void fetchReplyOptions(lastChatMessage.id, false);
+  }, [mode, sessionId, lastChatMessageSig, items === null, fetchReplyOptions]);
+
+  useEffect(() => () => {
+    replySeqRef.current += 1;
+    replyAbortRef.current?.abort();
+    replyAbortRef.current = null;
+    replyInFlightForRef.current = null;
+  }, []);
+
+  // 选项面板出现/变高/换一批时，若原本就在底部，保持最新消息可见（面板会占脚区高度）。
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !positioned.current || !nearBottom.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [replyOptionsForCurrent, replyOptionsLoading, replyOptionsError]);
 
   let lastDay = "";
   const listNodes: React.ReactNode[] = [];
@@ -967,8 +1122,30 @@ export default function HomePage() {
                 ))}
               </div>
             ) : null}
+            {mode === "chat" && (replyOptionsLoading || replyOptionsError || replyOptionsForCurrent) ? (
+              <ReplyOptionsPanel
+                options={replyOptionsForCurrent?.options ?? []}
+                loading={replyOptionsLoading}
+                error={replyOptionsError}
+                disabled={busy || items === null}
+                onPick={(text) => { void send(text); }}
+                onRefresh={() => {
+                  if (lastChatMessage && lastChatMessage.role === "master") void fetchReplyOptions(lastChatMessage.id, true);
+                }}
+                onRetry={() => {
+                  if (lastChatMessage && lastChatMessage.role === "master") void fetchReplyOptions(lastChatMessage.id, replyLastForceRef.current);
+                }}
+              />
+            ) : null}
             {error ? <InlineError onRetry={() => loadTimeline(modeRef.current, modeRef.current === "chat" ? sessionRef.current : null)}>{error}</InlineError> : null}
             <Composer mode={mode} busy={busy || items === null} onSend={send} />
+            {mode === "chat" ? (
+              <ReplyLengthSlider
+                tier={replyLengthTier}
+                onChange={handleReplyLengthTierChange}
+                disabled={busy || items === null}
+              />
+            ) : null}
             <div className="ngd-composer-hint">
               <span>所有数值都由协会账本结算</span>
               <span>Enter 发送 · Shift+Enter 换行 · 会长由 AI 扮演</span>

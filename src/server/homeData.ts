@@ -23,6 +23,7 @@ import {
 } from "./llm/conversation";
 import { isPending, pendingKey } from "./llm/pending";
 import type { HistoryResponse } from "@/components/chat/types";
+import { DEFAULT_REPLY_LENGTH_TIER, type ReplyLengthTier } from "../lib/chatReplyLength";
 
 /** 增量轮询一页上限：离线一阵后回来也能一次补齐 */
 export const MAX_INCREMENTAL = 200;
@@ -82,6 +83,10 @@ export function loadHomeData(
     ensureChatGreeting(db, userId, sessionId);
     sessions = listSessions(db, userId, currentMasterId);
   }
+  const replyLengthTier: ReplyLengthTier | undefined =
+    mode === "chat" && sessionId
+      ? (sessions.find((s) => s.id === sessionId)?.replyLengthTier ?? DEFAULT_REPLY_LENGTH_TIER)
+      : undefined;
 
   const windowStart = chatWindowStart();
   // 聊天模式：按会话取历史（不受三天窗口限制，否则老会话点进去一片空白），
@@ -190,6 +195,7 @@ export function loadHomeData(
     settlements: settlements.map((s) => s.settlement),
     // P10 当前会话 id（增量轮询也要回，前端用它确认没有切走）
     sessionId,
+    ...(replyLengthTier !== undefined ? { replyLengthTier } : {}),
     // 该 mode/会话是否仍有生成在途（切页回来恢复「正在回复」用）
     // 作用域与 POST 一致：聊天=会话，任务=当前会长
     pending: isPending(

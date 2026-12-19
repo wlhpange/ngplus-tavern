@@ -5,12 +5,14 @@ import type {
   HistoryResponse,
   Mode,
   Notice,
+  ReplyOption,
+  ReplyOptionsResponse,
   TimelineItem,
 } from "@/components/chat/types";
 import type { CeremonyEvent } from "@/components/CeremonyOverlay";
 import type { SettlementCardData } from "@/components/SettlementCard";
 
-export type { ApiMessage, ChatResponse, ChatSessionSummary, HistoryResponse, Mode, Notice, TimelineItem };
+export type { ApiMessage, ChatResponse, ChatSessionSummary, HistoryResponse, Mode, Notice, ReplyOption, ReplyOptionsResponse, TimelineItem };
 export type { CeremonyEvent, SettlementCardData };
 
 export type PageKey =

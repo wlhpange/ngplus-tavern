@@ -7,26 +7,19 @@ import {
   listSessions,
   renameSession,
   setSessionScene,
+  setSessionReplyLengthTier,
 } from "@/server/chatSessions";
+import { parseReplyLengthTier } from "@/lib/chatReplyLength";
 import { resolveAsset } from "@/server/assets";
-import { saves } from "@/server/db/schema";
-import { eq } from "drizzle-orm";
+import { getChatMasterId } from "@/server/masters";
 
 export const dynamic = "force-dynamic";
 
 /** P10 聊天会话管理：列表 / 新建 / 改名 / 删除 */
 
-function activeMasterId(
-  db: ReturnType<typeof bootstrap>["db"],
-  userId: string,
-): string | null {
-  const save = db.select().from(saves).where(eq(saves.userId, userId)).get();
-  return save?.activeMasterId ?? null;
-}
-
 export async function GET() {
   const { db, userId } = bootstrap();
-  const masterId = activeMasterId(db, userId);
+  const masterId = getChatMasterId(db, userId);
   if (!masterId) return NextResponse.json({ sessions: [] });
   return NextResponse.json({ sessions: listSessions(db, userId, masterId) });
 }
@@ -37,11 +30,12 @@ export async function POST(req: NextRequest) {
     sessionId?: string;
     title?: string;
     scene?: string | null;
+    replyLengthTier?: unknown;
   } | null;
   if (!body?.action) return NextResponse.json({ error: "缺少 action" }, { status: 400 });
 
   const { db, userId } = bootstrap();
-  const masterId = activeMasterId(db, userId);
+  const masterId = getChatMasterId(db, userId);
   if (!masterId) return NextResponse.json({ error: "还没有会长" }, { status: 400 });
 
   switch (body.action) {
@@ -55,6 +49,15 @@ export async function POST(req: NextRequest) {
       if (!s || s.masterId !== masterId) return bad("会话不存在");
       renameSession(db, userId, body.sessionId, body.title ?? "");
       return NextResponse.json({ ok: true });
+    }
+    case "setLengthTier": {
+      if (!body.sessionId) return bad("缺少 sessionId");
+      const s = getSession(db, userId, body.sessionId);
+      if (!s || s.masterId !== masterId) return bad("会话不存在");
+      const tier = parseReplyLengthTier(body.replyLengthTier);
+      if (!tier) return bad("回复字数档位必须是 1、2 或 3。");
+      setSessionReplyLengthTier(db, userId, body.sessionId, tier);
+      return NextResponse.json({ ok: true, replyLengthTier: tier });
     }
     case "setBackground": {
       if (!body.sessionId) return bad("缺少 sessionId");

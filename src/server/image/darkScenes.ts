@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { generateText } from "ai";
 import type { Db } from "../db";
 import { chatLog, chatSessions, masterDarkImages, masters } from "../db/schema";
@@ -271,7 +271,7 @@ export function prepareDarkSceneSource(
         eq(chatLog.mode, "chat"),
       ),
     )
-    .orderBy(desc(chatLog.createdAt), desc(chatLog.id))
+    .orderBy(desc(chatLog.createdAt), desc(sql<number>`chat_log.rowid`))
     .limit(1)
     .get();
   if (!latest) throw new Error("这段对话还没有聊起来，先和会长说几句话再生成暗面。");
@@ -289,7 +289,7 @@ export function prepareDarkSceneSource(
         eq(chatLog.mode, "chat"),
       ),
     )
-    .orderBy(desc(chatLog.createdAt), desc(chatLog.id))
+    .orderBy(desc(chatLog.createdAt), desc(sql<number>`chat_log.rowid`))
     .limit(8)
     .all()
     .reverse();

@@ -9,6 +9,7 @@
 import type { CeremonyEvent } from "@/components/CeremonyOverlay";
 import type { PetDescriptor } from "@/lib/petCatalog";
 import type { SettlementCardData } from "@/components/SettlementCard";
+import type { ReplyLengthTier } from "@/lib/chatReplyLength";
 
 export interface ApiMessage {
   id: string;
@@ -35,6 +36,21 @@ export interface ChatSessionSummary {
   title: string;
   updatedAt: number;
   messageCount: number;
+  /** 该段酒馆对话自己的回复字数档位（1–3） */
+  replyLengthTier?: ReplyLengthTier;
+}
+
+/** AI 风月式回复选项：一条可点击的玩家回复 + 风格/行为标签。 */
+export interface ReplyOption {
+  style: string;
+  text: string;
+}
+
+export interface ReplyOptionsResponse {
+  ok?: boolean;
+  forMessageId?: string;
+  options?: ReplyOption[];
+  error?: string;
 }
 
 export interface ChatResponse {
@@ -77,6 +93,8 @@ export interface HistoryResponse {
   /** P10 聊天会话 */
   sessionId?: string | null;
   sessions?: ChatSessionSummary[];
+  /** 当前会话的回复字数档位（1–3，仅聊天模式；增量响应也会回） */
+  replyLengthTier?: ReplyLengthTier;
   /** 该 mode/会话是否仍有生成在途（切页回来恢复「正在回复」用） */
   pending?: boolean;
 }

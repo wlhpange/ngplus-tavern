@@ -15,8 +15,8 @@ import { inflightKey, setInflightRow, getInflightRow, delInflightRow } from "../
  * 单用户本机运行：进程内 Map 足够；多 worker 部署需换成共享存储。
  */
 
-/** 略大于 LLM_CALL_TIMEOUT_MS（200s），异常残留不会永远转圈 */
-const STALE_MS = 240_000;
+/** 覆盖单轮生成 + 字数越界重试一次（2 × 200s + 余量），异常残留不会永远转圈 */
+const STALE_MS = 440_000;
 
 const inflight = new Map<string, number>();
 

@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { generateText, streamText, type ModelMessage } from "ai";
 import type { Db } from "../db";
 import { chatLog, chatSessions, masters } from "../db/schema";
@@ -9,6 +9,13 @@ import { activateWorldBook, listWorldBookEntries } from "../worldbook";
 import { saveExtractedMemories } from "../memory";
 import { sessionHasUserMessage, touchSession } from "../chatSessions";
 import { buildChatPrompt, expandReplyMacros } from "./prompts";
+import {
+  buildReplyLengthRetryRule,
+  buildReplyLengthRule,
+  clampReplyToMax,
+  countReplyChars,
+  getReplyLengthSpec,
+} from "../../lib/chatReplyLength";
 import {
   defaultMemoryExtractor,
   insertChat,
@@ -140,7 +147,7 @@ function greetingIndexOf(
   eq(chatLog.role, "master"),
   ),
   )
-  .orderBy(chatLog.createdAt)
+  .orderBy(chatLog.createdAt, sql<number>`chat_log.rowid`)
   .limit(1)
   .get();
   if (!first) return 0;
@@ -226,11 +233,13 @@ export async function runChatConversation(
     })),
   });
 
+  const lengthTier = opts.replyLengthTier;
   const systemPrompt = buildChatPrompt({
     ...ctx,
     worldInfoBefore: activation.before,
     worldInfoAfter: activation.after,
     adultContent: getRpSettings(db).enabled,
+    replyLengthTier: lengthTier,
   });
 
   const messages: ModelMessage[] = [...history];
@@ -257,53 +266,92 @@ export async function runChatConversation(
   }
   messages.push({ role: "user", content: userMessage });
 
-  const fullSystemPrompt = depthSystemParts.length
-    ? `${systemPrompt}\n\n${depthSystemParts.join("\n")}`
-    : systemPrompt;
+  const promptParts = [systemPrompt];
+  if (depthSystemParts.length) promptParts.push(depthSystemParts.join("\n"));
+  if (lengthTier) promptParts.push(buildReplyLengthRule(lengthTier));
+  const fullSystemPrompt = promptParts.join("\n\n");
 
   // 先生成、后落库：失败/重发不会在库里留下重复的用户消息
   const model = opts.model ?? modelFromDb(db);
-  let replyText = "";
-  try {
-  if (opts.onEvent) {
-  // 流式：边生成边把增量文本推给前端
-  const stream = streamText({
-  model,
-  system: fullSystemPrompt,
-  messages,
-  // 聊天模式要给足篇幅（R18 附加规则要求重要场景 2k~5k 字）：显式放开上限
-  maxOutputTokens: 8000,
-  abortSignal: AbortSignal.timeout(LLM_CALL_TIMEOUT_MS),
-  });
-  for await (const part of stream.stream) {
-  if (part.type === "text-delta") {
-  opts.onEvent({ type: "delta", text: part.text });
-  } else if (part.type === "error") {
-  throw part.error;
+  const maxOutputTokens = lengthTier ? getReplyLengthSpec(lengthTier).maxOutputTokens : 8000;
+
+  async function generateChatReply(system: string): Promise<string> {
+    const onEvent = opts.onEvent;
+    let text = "";
+    try {
+      if (onEvent) {
+        // 流式：边生成边把增量文本推给前端
+        const stream = streamText({
+          model,
+          system,
+          messages,
+          maxOutputTokens,
+          abortSignal: AbortSignal.timeout(LLM_CALL_TIMEOUT_MS),
+        });
+        for await (const part of stream.stream) {
+          if (part.type === "text-delta") {
+            onEvent({ type: "delta", text: part.text });
+          } else if (part.type === "error") {
+            throw part.error;
+          }
+        }
+        text = await stream.text;
+      } else {
+        const result = await generateText({
+          model,
+          system,
+          messages,
+          maxOutputTokens,
+          abortSignal: AbortSignal.timeout(LLM_CALL_TIMEOUT_MS),
+        });
+        text = result.text;
+      }
+    } catch (e) {
+      // 超时走兜底文本/沿用首轮；其余错误（含 Key 无效）抛给路由层
+      if (!isTimeoutError(e)) throw e;
+    }
+    // 先展开/清理卡宏（{{user}}/{{char}}），保证字数统计与落库一致
+    return text ? expandReplyMacros(text, ctx.masterName, ctx.userName) : "";
   }
-  }
-  replyText = await stream.text;
-  } else {
-  const result = await generateText({
-  model,
-  system: fullSystemPrompt,
-  messages,
-  maxOutputTokens: 8000,
-  abortSignal: AbortSignal.timeout(LLM_CALL_TIMEOUT_MS),
-  });
-  replyText = result.text;
-  }
-  } catch (e) {
-  // 超时走兜底文本；其余错误（含 Key 无效）抛给路由层
-  if (!isTimeoutError(e)) throw e;
+
+  let replyText = await generateChatReply(fullSystemPrompt);
+
+  // 字数档位是硬性要求：模型偶尔会写短/写长，自动重写一次（仅传了档位时启用）。
+  // 流式场景先 reset 清掉上一次草稿，再重新推流；重试仍失败则沿用首次结果。
+  if (lengthTier) {
+    const firstCount = replyText.trim() ? countReplyChars(replyText) : 0;
+    const spec = getReplyLengthSpec(lengthTier);
+    if (firstCount < spec.min || firstCount > spec.max) {
+      console.warn("[chat] 第" + lengthTier + "档回复 " + firstCount + " 字，不在 " + spec.min + "–" + spec.max + " 区间，重试一次。");
+      if (opts.onEvent) opts.onEvent({ type: "reset" });
+      const retryPrompt = firstCount > 0
+        ? fullSystemPrompt + "\n\n" + buildReplyLengthRetryRule(lengthTier, firstCount)
+        : fullSystemPrompt;
+      try {
+        const retry = await generateChatReply(retryPrompt);
+        if (retry.trim()) replyText = retry;
+      } catch (e) {
+        console.warn("[chat] 字数重试失败，沿用第一次回复：", e instanceof Error ? e.message : e);
+      }
+      if (replyText.trim()) {
+        const finalCount = countReplyChars(replyText);
+        if (finalCount > spec.max) {
+          console.warn("[chat] 重试后仍超出上限（" + finalCount + " > " + spec.max + "），按句末截断收束。");
+          replyText = clampReplyToMax(replyText, spec.max);
+          if (opts.onEvent) {
+            opts.onEvent({ type: "reset" });
+            opts.onEvent({ type: "delta", text: replyText });
+          }
+        } else if (finalCount < spec.min) {
+          console.warn("[chat] 重试后仍为 " + finalCount + " 字（目标 " + spec.min + "–" + spec.max + "），按原文落库。");
+        }
+      }
+    }
   }
 
   if (!replyText) {
-  replyText = `（${ctx.masterName}顿了一下，没接上话。你再说一次？）`;
+    replyText = expandReplyMacros(`（${ctx.masterName}顿了一下，没接上话。你再说一次？）`, ctx.masterName, ctx.userName);
   }
-
-  // 清掉模型照抄出来的卡宏（{{user}}/{{char}} 等）
-  replyText = expandReplyMacros(replyText, ctx.masterName, ctx.userName);
 
   const userMessageId = insertChat(db, userId, "user", userMessage, undefined, "chat", sessionId);
   touchSession(db, userId, sessionId);
@@ -360,7 +408,7 @@ export async function extractChatMemories(
         inArray(chatLog.role, ["user", "master"]),
       ),
     )
-    .orderBy(desc(chatLog.createdAt))
+    .orderBy(desc(chatLog.createdAt), desc(sql<number>`chat_log.rowid`))
     .limit(limit)
     .all()
     .reverse();

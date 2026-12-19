@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { ModelMessage } from "ai";
 import type { Db } from "../db";
@@ -225,7 +225,8 @@ export function loadHistory(
   .select()
   .from(chatLog)
   .where(and(...conditions))
-  .orderBy(desc(chatLog.createdAt))
+  // 同毫秒的 user→master 必须按插入次序：rowid 作次级排序键（只用随机 id 会乱序）
+  .orderBy(desc(chatLog.createdAt), desc(sql<number>`chat_log.rowid`))
   .limit(HISTORY_LIMIT)
   .all()
   .reverse();

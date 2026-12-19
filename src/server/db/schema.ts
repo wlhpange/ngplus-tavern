@@ -173,6 +173,8 @@ export const chatSessions = sqliteTable("chat_sessions", {
   updatedAt: integer("updated_at").notNull(),
   /** 软删除：非空即已归档 */
   archivedAt: integer("archived_at"),
+  /** 酒馆回复字数档位：1=100–1000，2=1000–2000，3=2000–5000（见 src/lib/chatReplyLength.ts） */
+  replyLengthTier: integer("reply_length_tier").notNull().default(2),
 });
 
 /**

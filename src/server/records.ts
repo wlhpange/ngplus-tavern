@@ -159,7 +159,7 @@ export function queryRecords(
       .select()
       .from(chatLog)
       .where(and(...conditions))
-      .orderBy(desc(chatLog.createdAt))
+      .orderBy(desc(chatLog.createdAt), desc(sql<number>`chat_log.rowid`))
       .limit(limit + 1)
       .all();
     const nameMap = masterNameMap(db);
