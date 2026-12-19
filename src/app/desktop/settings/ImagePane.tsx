@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { CircleStop, Save, WandSparkles } from "lucide-react";
 import { useDesktop } from "../context";
 import type { ImageConfig, SettingsState } from "../types";
-import { Badge, Btn, Field, Kicker, Spinner, TextArea, TextInput, Toggle } from "../ui";
+import { Badge, Btn, Field, Kicker, Spinner, TextArea, TextInput } from "../ui";
 import {
   Banner,
   PaneHead,
@@ -26,7 +26,7 @@ type ImageTestView =
   | { kind: "error"; error: string }
   | { kind: "cancelled" };
 
-type Busy = "toggle" | "saveImage" | "testImage" | null;
+type Busy = "saveImage" | "testImage" | null;
 
 export default function ImagePane({ initial }: { initial: SettingsState }) {
   const { toast, refreshShell, openLightbox } = useDesktop();
@@ -125,7 +125,7 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
     return { payload: next };
   }
 
-  async function postSave(next: ImageConfig, mode: "toggle" | "saveImage", successText: string) {
+  async function postSave(next: ImageConfig, mode: "saveImage", successText: string) {
     if (busy || reloading) return;
     setBusy(mode);
     setError(null);
@@ -155,20 +155,6 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
     await postSave(built.payload, "saveImage", "生图设置已保存并生效。");
   }
 
-  async function toggleEnabled(next: boolean) {
-    if (busy || reloading) return;
-    const built = buildImagePayload();
-    if (!built.payload) {
-      fail(built.error ?? "请检查生图设置。");
-      return;
-    }
-    await postSave(
-      { ...built.payload, enabled: next },
-      "toggle",
-      next ? "情景配图已开启。" : "情景配图已关闭。",
-    );
-  }
-
   async function reload() {
     if (busy) return;
     setReloading(true);
@@ -194,11 +180,6 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
     if (busy || reloading) return;
     setError(null);
     setTestResult(null);
-    if (!image.enabled) {
-      const message = "请先开启情景配图并保存，再测试生图。";
-      fail(message);
-      return;
-    }
     const token = globalThis.crypto?.randomUUID?.() ?? `t_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     testTokenRef.current = token;
     setBusy("testImage");
@@ -272,36 +253,19 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
   return (
     <div className="ngd-set-pane ngd-set-image">
       <PaneHead
-        kicker="IMAGES · SIDE A + SIDE B"
+        kicker="SIDE B · IMAGE ENGINE"
         title="配图与暗面"
         tint="var(--n-aqua)"
-        lead="情景配图与暗面场景图共用同一套生图设置：本地 FLUX.2 klein 4B Q4 + 内置 NSFW LoRA（R18 自动启用），或 Venice 云端 R18 API（二次元 / 写实 / 参考图锁脸）。API 模式下每次生图都会先弹出可编辑的请求确认框。"
+        lead="这里只负责暗面场景图：本地 FLUX.2 klein 4B Q4 + 内置 NSFW LoRA（R18 自动启用），或 Venice 云端 R18 API（二次元 / 写实 / 参考图锁脸）。API 模式下每次点「生成当前暗面场景」都会先弹出可编辑的请求确认框。"
         right={
           <>
-            <Badge tint={image.enabled ? "gold" : "muted"}>{image.enabled ? "已开启" : "已关闭"}</Badge>
+            <Badge tint="gold">{isVenice ? "Venice API" : isMflux ? "本地 mflux" : "自定义 API"}</Badge>
             <ReloadButton onClick={() => void reload()} loading={reloading} />
           </>
         }
       />
 
       <section className="ngd-panel ngd-set-card" aria-labelledby="ngd-set-image-title">
-        <div className="ngd-set-imagetop">
-          <div className="ngd-set-imagetoggle">
-            <Toggle
-              checked={image.enabled}
-              onChange={(next) => void toggleEnabled(next)}
-              label="开启情景配图"
-              hint="开启后，酒馆里的会长消息可以配「此刻」的情景图；暗面场景图由聊天右栏的暗面卡片单独生成（共用本页后端）。切换立即保存。"
-              tint="var(--n-gold)"
-              disabled={actionsDisabled}
-            />
-          </div>
-          <Badge tint={image.enabled ? "gold" : "muted"}>
-            {busy === "toggle" ? "正在保存…" : image.enabled ? "开" : "关"}
-          </Badge>
-        </div>
-        <hr className="ngd-set-hr" />
-
         <div className="ngd-set-formstack">
           <div className="ngd-set-grid2">
             <Field label="生图后端" hint="本地 mflux（Apple Silicon）/ Venice API（云端 R18，约 6–10 秒、按张付费）/ 自定义 OpenAI 兼容接口。">
@@ -381,7 +345,7 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
                 <div className="ngd-set-placeholder" aria-hidden />
               </div>
               <p className="ngd-set-note">
-                在 venice.ai/settings/api 创建 Key 并充值 USD 余额（按张计费，$0.01 起）。API 模式下，无论点消息「为这一幕配图」还是暗面「生成当前暗面场景」，都会先弹出可编辑的请求框——可以改模型 / 英文 prompt / 尺寸 / safe_mode，确认后才会真正发送，也可以改用本地生成。R18 开启时默认 <code>safe_mode:false</code>（成人内容不模糊）；关闭 R18 时会强制 <code>safe_mode:true</code>。
+                在 venice.ai/settings/api 创建 Key 并充值 USD 余额（按张计费，$0.01 起）。API 模式下，点暗面「生成当前暗面场景」会先弹出可编辑的请求框——可以改模型 / 英文 prompt / 尺寸 / safe_mode，确认后才会真正发送，也可以改用本地生成。R18 开启时默认 <code>safe_mode:false</code>（成人内容不模糊）；关闭 R18 时会强制 <code>safe_mode:true</code>。
               </p>
             </>
           ) : null}
@@ -442,7 +406,7 @@ export default function ImagePane({ initial }: { initial: SettingsState }) {
                 </div>
               </div>
               <p className="ngd-set-note">
-                模型与 LoRA 都已内置到本机（Application Support/NgPlusGuild/models），无需再手填 LoRA 路径；R18 关闭时不会给普通场景挂 NSFW LoRA。暗面场景图以会长的明面肖像为参考，情景配图继续用会话背景作参考。
+                模型与 LoRA 都已内置到本机（Application Support/NgPlusGuild/models），无需再手填 LoRA 路径。暗面场景图以会长的明面肖像为参考，按当前这一幕生成，保存在该会长的暗面时刻图库（不跟某段对话绑定）。
               </p>
 
               <details className="ngd-set-adv">

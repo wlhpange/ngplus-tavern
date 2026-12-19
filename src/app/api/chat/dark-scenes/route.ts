@@ -4,6 +4,7 @@ import { getRpSettings } from "@/server/rp";
 import { getImageConfig } from "@/server/image/config";
 import {
   darkSceneReferencePaths,
+  deleteDarkSceneImages,
   getLatestDarkSceneJob,
   listDarkSceneImagesWithUrls,
   prepareDarkSceneSource,
@@ -17,6 +18,7 @@ export const dynamic = "force-dynamic";
  * 暗面场景图（独立于 /api/chat/image 的消息情景配图）。
  *
  *   GET  ?masterId=<id>   → { ok, images: [...url/prompt/createdAt], job }
+ *   DELETE { masterId, ids } → 从该会长图库删除指定张（记录 + 文件）
  *   POST { masterId, sessionId } → 以当前会话最新一幕为严格依据，生成一张并存入该会长图库
  *
  * 每点一次生成就新增一条 master_dark_images 记录（同会长同刻不会覆盖）；
@@ -29,6 +31,26 @@ export async function GET(req: NextRequest) {
   const { db, userId } = bootstrap();
   return NextResponse.json({
     ok: true,
+    images: listDarkSceneImagesWithUrls(db, userId, masterId),
+    job: getLatestDarkSceneJob(masterId) ?? null,
+  });
+}
+
+export async function DELETE(req: NextRequest) {
+  const body = (await req.json().catch(() => null)) as { masterId?: string; ids?: unknown } | null;
+  const masterId = typeof body?.masterId === "string" ? body.masterId.trim() : "";
+  if (!masterId) return NextResponse.json({ error: "缺少 masterId" }, { status: 400 });
+  const ids = Array.isArray(body?.ids)
+    ? body.ids.filter((v): v is string => typeof v === "string" && v.trim().length > 0).map((v) => v.trim())
+    : [];
+  if (ids.length === 0) return NextResponse.json({ error: "没有选择要删除的暗面时刻图片。" }, { status: 400 });
+  if (new Set(ids).size > 1000) return NextResponse.json({ error: "一次最多删除 1000 张。" }, { status: 400 });
+  const { db, userId } = bootstrap();
+  const { deletedIds, deletedFiles } = deleteDarkSceneImages(db, userId, masterId, ids);
+  return NextResponse.json({
+    ok: true,
+    deletedIds,
+    deletedFiles,
     images: listDarkSceneImagesWithUrls(db, userId, masterId),
     job: getLatestDarkSceneJob(masterId) ?? null,
   });

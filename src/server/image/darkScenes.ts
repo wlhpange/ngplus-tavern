@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { generateText } from "ai";
 import type { Db } from "../db";
 import { chatLog, chatSessions, masterDarkImages, masters } from "../db/schema";
@@ -169,6 +169,54 @@ export function listDarkSceneImagesWithUrls(db: Db, userId: string, masterId: st
   }));
 }
 
+/**
+ * 从该会长的暗面时刻图库删除指定图片：删 master_dark_images 记录并删 data/dark-scenes 文件。
+ * 只会删属于 userId + masterId 的 id（越权 id 自动忽略），返回实际删掉的数量/id。
+ */
+export function deleteDarkSceneImages(
+  db: Db,
+  userId: string,
+  masterId: string,
+  ids: string[],
+): { deletedIds: string[]; deletedFiles: number } {
+  const unique = Array.from(new Set(ids.map((v) => String(v ?? "").trim()).filter(Boolean)));
+  if (unique.length === 0) return { deletedIds: [], deletedFiles: 0 };
+  const rows = db
+    .select()
+    .from(masterDarkImages)
+    .where(
+      and(
+        eq(masterDarkImages.userId, userId),
+        eq(masterDarkImages.masterId, masterId),
+        inArray(masterDarkImages.id, unique),
+      ),
+    )
+    .all();
+  if (rows.length === 0) return { deletedIds: [], deletedFiles: 0 };
+  const deletedIds = rows.map((r) => r.id);
+  db.delete(masterDarkImages)
+    .where(and(eq(masterDarkImages.userId, userId), inArray(masterDarkImages.id, deletedIds)))
+    .run();
+  let deletedFiles = 0;
+  for (const row of rows) {
+    if (!row.filename) continue;
+    deleteAsset("dark", row.filename);
+    deletedFiles += 1;
+  }
+  return { deletedIds, deletedFiles };
+}
+
+/** 删除某会长全部暗面时刻图片（删卡时选择「一并删除」用）；返回删除数量。 */
+export function deleteAllDarkSceneImagesForMaster(db: Db, userId: string, masterId: string): number {
+  const rows = listDarkSceneImages(db, userId, masterId);
+  if (rows.length === 0) return 0;
+  db.delete(masterDarkImages)
+    .where(and(eq(masterDarkImages.userId, userId), eq(masterDarkImages.masterId, masterId)))
+    .run();
+  for (const row of rows) deleteAsset("dark", row.filename);
+  return rows.length;
+}
+
 /** 参考图：以明面肖像（master.avatar）为标准；若没设明面才退而用暗面。 */
 export function darkSceneReferencePaths(master: Pick<DarkMaster, "avatar" | "avatarAlt">): string[] {
   const normal = master.avatar ? resolveAsset("avatar", master.avatar) : null;
@@ -185,7 +233,7 @@ export function prepareDarkSceneSource(
   sessionId?: string | null,
 ): DarkSceneSource {
   const master = db.select().from(masters).where(eq(masters.id, masterId)).get();
-  if (!master) throw new Error("找不到这位会长。");
+  if (!master || master.archivedAt != null) throw new Error("找不到这位会长。");
 
   let session;
   if (sessionId) {
@@ -376,6 +424,8 @@ async function runDarkSceneWork(
   signal: AbortSignal,
   options?: DarkSceneJobOptions,
 ): Promise<void> {
+  const before = db.select({ archivedAt: masters.archivedAt }).from(masters).where(eq(masters.id, source.master.id)).get();
+  if (!before || before.archivedAt != null) throw new Error("这位会长已归档，暗面时刻已取消。");
   const cfg = getImageConfig(db);
   const referencePaths = darkSceneReferencePaths(source.master);
   let fullPrompt: string;
@@ -415,6 +465,11 @@ async function runDarkSceneWork(
     ...(options?.negativePrompt !== undefined ? { negativePrompt: options.negativePrompt } : {}),
     ...(options?.safeMode !== undefined ? { safeMode: options.safeMode } : {}),
   });
+  // 生成期间会长可能已被删除：绝不能在归档后悄悄塞进一张新图。
+  const stillThere = db.select({ archivedAt: masters.archivedAt }).from(masters).where(eq(masters.id, source.master.id)).get();
+  if (!stillThere || stillThere.archivedAt != null) {
+    throw new Error("这位会长已归档，这张暗面时刻没有保存。");
+  }
   const filename = await saveAsset("dark", bytes);
   const id = randomUUID();
   try {

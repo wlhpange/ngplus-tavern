@@ -9,6 +9,7 @@ import type { ImportedCard } from "./cardImport";
 import { deleteAsset, isSafeAssetName } from "./assets";
 import { replaceMasterBookFromCharacterBook, removeMasterBooks } from "./worldbook";
 import { purgeMasterChatData } from "./chatSessions";
+import { deleteAllDarkSceneImagesForMaster, listDarkSceneImages } from "./image/darkScenes";
 
 /** 头像文件名兜底：只接受安全文件名（真实存在性由写入方保证） */
 function normalizeAvatarName(value: string | null | undefined): string | null {
@@ -571,12 +572,13 @@ export function archiveMaster(
   userId: string,
   masterId: string,
   now = Date.now(),
-): { ok: true } {
+  opts: { deleteDarkImages?: boolean } = {},
+): { ok: true; darkImagesDeleted: number; darkImagesKept: number } {
   const master = db.select().from(masters).where(eq(masters.id, masterId)).get();
   if (!master) throw new Error("这位会长不存在");
   if (master.isOfficial === 1) throw new Error("官方会长不能删除");
   if (master.ownerId !== userId) throw new Error("只能删除自己请来的会长");
-  if (master.archivedAt != null) return { ok: true };
+  if (master.archivedAt != null) return { ok: true, darkImagesDeleted: 0, darkImagesKept: 0 };
 
   const save = db.select().from(saves).where(eq(saves.userId, userId)).get();
   if (save?.activeMasterId === masterId) {
@@ -609,7 +611,16 @@ export function archiveMaster(
   if (save?.chatMasterId === masterId) {
     db.update(saves).set({ chatMasterId: null }).where(eq(saves.id, save.id)).run();
   }
-  return { ok: true };
+  // 暗面时刻图库按会长聚合，不随会话删除。删卡时由调用方明确选择：
+  // deleteDarkImages=true 才删记录与 data/dark-scenes 文件；否则保留（供归档/备份）。
+  let darkImagesDeleted = 0;
+  let darkImagesKept = 0;
+  if (opts.deleteDarkImages) {
+    darkImagesDeleted = deleteAllDarkSceneImagesForMaster(db, userId, masterId);
+  } else {
+    darkImagesKept = listDarkSceneImages(db, userId, masterId).length;
+  }
+  return { ok: true, darkImagesDeleted, darkImagesKept };
 }
 
 /**

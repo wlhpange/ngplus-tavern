@@ -109,14 +109,12 @@ export default function HomePage() {
   const [masterName, setMasterName] = useState("会长");
   const [masterAvatar, setMasterAvatar] = useState<string | null>(null);
   const [background, setBackground] = useState<string | null>(null);
-  const [imageEnabled, setImageEnabled] = useState(false);
   const [chatNextBefore, setChatNextBefore] = useState<number | null>(null);
   const [chatLoadingEarlier, setChatLoadingEarlier] = useState(false);
   const [visibleCount, setVisibleCount] = useState(RENDER_PAGE);
   const [showJump, setShowJump] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notices, setNotices] = useState<{ id: number; text: string }[]>([]);
-  const [sceneBusy, setSceneBusy] = useState<string | null>(null);
   const [greetingEditorOpen, setGreetingEditorOpen] = useState(false);
   const [bgBusy, setBgBusy] = useState(false);
   const [quests, setQuests] = useState<QuestBrief[]>([]);
@@ -132,7 +130,6 @@ export default function HomePage() {
   const [requestDraft, setRequestDraft] = useState<ImageRequestDraft | null>(null);
   const [requestBusy, setRequestBusy] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
-  const [scenePreparing, setScenePreparing] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const bgInputRef = useRef<HTMLInputElement>(null);
@@ -143,7 +140,6 @@ export default function HomePage() {
   const sessionRef = useRef(sessionId);
   const itemsRef = useRef(items);
   const masterNameRef = useRef(masterName);
-  const sceneBusyRef = useRef(sceneBusy);
   const noticeSeq = useRef(0);
   const noticeTimers = useRef<number[]>([]);
   const showJumpRef = useRef(false);
@@ -154,7 +150,6 @@ export default function HomePage() {
   sessionRef.current = sessionId;
   itemsRef.current = items;
   masterNameRef.current = masterName;
-  sceneBusyRef.current = sceneBusy;
   showJumpRef.current = showJump;
   sendingRef.current = sending;
 
@@ -240,7 +235,6 @@ export default function HomePage() {
         if (d.masterName) setMasterName(d.masterName);
         if (d.masterAvatar !== undefined) setMasterAvatar(d.masterAvatar ?? null);
         if (d.background !== undefined) setBackground(d.background ?? null);
-        if (d.imageEnabled !== undefined) setImageEnabled(Boolean(d.imageEnabled));
         const msgs: TimelineItem[] = (d.messages ?? []).map((message) => ({ type: "message", message }));
         const sets: TimelineItem[] = (d.settlements ?? []).map((settlement) => ({ type: "settlement", settlement }));
         const add = mergeItems(msgs, sets);
@@ -251,8 +245,6 @@ export default function HomePage() {
         if (!since) setUserSpoke((d.messages ?? []).some((m2) => m2.role === "user"));
         if (d.sessionId !== undefined) setSessionId(d.sessionId ?? null);
         if (d.sessions) setSessions(d.sessions);
-        const gen = (d.messages ?? []).find((m2) => m2.generating);
-        if (gen) setSceneBusy(gen.id);
         setServerPending(Boolean(d.pending));
       })
       .catch(() => {
@@ -635,89 +627,6 @@ export default function HomePage() {
     finally { setChatLoadingEarlier(false); }
   }, [chatLoadingEarlier, chatNextBefore, sessionId]);
 
-  // MARK: scene image generation
-
-  async function generateScene(messageId: string) {
-    if (sceneBusyRef.current || scenePreparing) return;
-    if (imageBackend !== "mflux") {
-      // API 模式：点一下只准备可编辑的请求草稿（会调用文字模型做场景提炼，但不会调生图 API）。
-      setScenePreparing(messageId);
-      try {
-        const res = await fetch("/api/chat/image", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "preview", messageId }),
-        });
-        const d = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          draft?: ImageRequestDraft;
-          error?: string;
-        };
-        if (!res.ok || !d.ok || !d.draft) throw new Error(d.error ?? "没能准备生图请求。");
-        setRequestError(null);
-        setRequestDraft(d.draft);
-      } catch (e) {
-        toast(e instanceof Error && e.message ? e.message : "没能准备生图请求。", "error");
-      } finally {
-        setScenePreparing(null);
-      }
-      return;
-    }
-    try {
-      const res = await fetch("/api/chat/image", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messageId }),
-      });
-      const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-      if (!res.ok || !d.ok) { toast(d.error ?? "配图失败。", "error"); return; }
-      setSceneBusy(messageId);
-    } catch { toast("网络不通，没能启动配图。", "error"); }
-  }
-  const generateSceneRef = useRef(generateScene);
-  generateSceneRef.current = generateScene;
-
-  useEffect(() => {
-    if (!sceneBusy) return;
-    const messageId = sceneBusy;
-    let stopped = false;
-    const clearGenerating = () => setItems((prev) => (prev ?? []).map((it) =>
-      it.type === "message" && it.message.id === messageId
-        ? { ...it, message: { ...it.message, generating: false } }
-        : it,
-    ));
-    const tick = async () => {
-      try {
-        const res = await fetch("/api/chat/image?messageId=" + encodeURIComponent(messageId));
-        const d = (await res.json().catch(() => ({}))) as { status?: string; url?: string; error?: string };
-        if (stopped) return;
-        if (d.url) {
-          setItems((prev) => (prev ?? []).map((it) =>
-            it.type === "message" && it.message.id === messageId
-              ? { ...it, message: { ...it.message, image: d.url, generating: false } }
-              : it,
-          ));
-          setSceneBusy(null);
-          toast("此景已落成一幅画。", "success");
-          return;
-        }
-        if (d.status === "error") {
-          clearGenerating();
-          toast(d.error ?? "配图失败。", "error");
-          setSceneBusy(null);
-          return;
-        }
-        if (d.status === "idle") {
-          clearGenerating();
-          setSceneBusy(null);
-        }
-      } catch { /* keep polling */ }
-    };
-    const timer = window.setInterval(() => void tick(), 3000);
-    void tick();
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, [sceneBusy, toast]);
-
   // MARK: message deletion
 
   const handleDeleteMessage = useCallback(async (id: string) => {
@@ -725,7 +634,7 @@ export default function HomePage() {
       toast("这条消息还在发送，等它落地后再删。", "info");
       return;
     }
-    const ok = await confirm({ title: "删除这条消息？", message: "这条消息与它的配图会一起离开登记簿。", confirmText: "删除", tone: "danger" });
+    const ok = await confirm({ title: "删除这条消息？", message: "这条消息会离开登记簿，无法找回。", confirmText: "删除", tone: "danger" });
     if (!ok) return;
     try {
       const res = await fetch("/api/chat/messages?id=" + encodeURIComponent(id), { method: "DELETE" });
@@ -741,55 +650,40 @@ export default function HomePage() {
     setRequestBusy(true);
     setRequestError(null);
     try {
-      if (draft.kind === "scene") {
-        const messageId = draft.sourceMessageId;
-        if (!messageId) throw new Error("缺少消息 ID，请关闭后重试。");
-        const res = await fetch("/api/chat/image", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "confirm", messageId, request: edits }),
-        });
-        const d = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
-        if (!res.ok || !d.ok || d.error) throw new Error(d.error ?? "没能开始生图。");
-        setRequestDraft(null);
-        setSceneBusy(messageId);
-      } else {
-        const masterId = draft.masterId ?? darkMasterId;
-        if (!masterId) throw new Error("缺少会长信息，请关闭后重试。");
-        const res = await fetch("/api/chat/dark-scenes", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "confirm",
-            masterId,
-            sessionId: draft.sessionId ?? sessionId,
-            request: edits,
-          }),
-        });
-        const d = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          job?: DarkSceneJob;
-          error?: string;
-        };
-        if (!res.ok || !d.ok || d.error) throw new Error(d.error ?? "暗面场景图没有开始。");
-        setRequestDraft(null);
-        setDarkJob(d.job ?? null);
-        if (d.job?.status === "error") setDarkError(d.job.error ?? "暗面场景图没有画成。");
-        else toast(
-          edits.backend === "mflux"
-            ? "改用本地模型：正在描摹当前这一幕，约 2–5 分钟。"
-            : "正在为当前这一幕描一张暗面。",
-          "info",
-        );
-      }
+      if (draft.kind !== "dark") throw new Error("只有暗面时刻支持可编辑请求预览。");
+      const masterId = draft.masterId ?? darkMasterId;
+      if (!masterId) throw new Error("缺少会长信息，请关闭后重试。");
+      const res = await fetch("/api/chat/dark-scenes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "confirm",
+          masterId,
+          sessionId: draft.sessionId ?? sessionId,
+          request: edits,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        job?: DarkSceneJob;
+        error?: string;
+      };
+      if (!res.ok || !d.ok || d.error) throw new Error(d.error ?? "暗面场景图没有开始。");
+      setRequestDraft(null);
+      setDarkJob(d.job ?? null);
+      if (d.job?.status === "error") setDarkError(d.job.error ?? "暗面场景图没有画成。");
+      else toast(
+        edits.backend === "mflux"
+          ? "改用本地模型：正在描摹当前这一幕，约 2–5 分钟。"
+          : "正在为当前这一幕描一张暗面。",
+        "info",
+      );
     } catch (e) {
       setRequestError(e instanceof Error && e.message ? e.message : "生图请求没有发出去。");
     } finally {
       setRequestBusy(false);
     }
   }, [requestDraft, requestBusy, darkMasterId, sessionId, toast]);
-
-  const handleGenerateScene = useCallback((id: string) => { void generateSceneRef.current(id); }, []);
 
   // MARK: sending
 
@@ -923,11 +817,7 @@ export default function HomePage() {
           message={it.message}
           avatarURL={normalURL}
           masterName={masterName}
-          sceneBusy={sceneBusy === it.message.id || scenePreparing === it.message.id}
-          canImage={imageEnabled}
           onDelete={handleDeleteMessage}
-          onGenerateScene={handleGenerateScene}
-          onOpenImage={openLightbox}
         />,
       );
     } else {
@@ -1338,10 +1228,15 @@ export default function HomePage() {
 
       {darkGalleryOpen && useAlt && darkMasterId ? (
         <DarkSceneGalleryModal
+          masterId={darkMasterId}
           masterName={displayMaster?.name ?? masterName}
           images={darkImages}
           initialId={darkGalleryFocus}
           onClose={() => { setDarkGalleryOpen(false); setDarkGalleryFocus(null); }}
+          onDeleted={(ids) => {
+            setDarkImages((prev) => prev.filter((img) => !ids.includes(img.id)));
+            setDarkGalleryFocus(null);
+          }}
         />
       ) : null}
     </section>

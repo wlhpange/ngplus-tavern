@@ -134,7 +134,7 @@ export function loadHomeData(
   return {
     mode,
     masterName: currentMasterName,
-    // 本地生图开关（关闭时前台不显示「给这一幕配图」按钮）
+    // 旧版情景配图开关（仅保留字段向后兼容；前台已无消息配图入口）
     imageEnabled: getImageConfig(db).enabled,
     masterAvatar: assetUrl("avatar", currentMasterAvatar),
     masterSprite: masterSprite as HistoryResponse["masterSprite"],

@@ -1,5 +1,15 @@
 # 更新日志
 
+## 暗面图库管理 + 移除消息级配图 — 2026-12-20
+
+- **移除酒馆/任务消息泡下的「为这一幕配图」**：删掉 MessageRow 的按钮、消息图显示、「正在作画」以及 HomePage 的 sceneBusy/scenePreparing/generateScene 轮询与 scene 请求分支；请求预览弹层现在只服务暗面「生成当前暗面场景」。旧 11 张消息配图（`data/scenes/`）与 chat_log 记录保留不删，只是不再显示；`/api/chat/image` 旧路由保留兼容、前台不再调用。设置里「开启情景配图」开关及测试生图对 `image.enabled` 的依赖移除；设置栏「情景配图」→「配图与暗面」，文案改为暗面专属。
+- **暗面时刻按会长归档，不跟对话绑定**：图库列表/删除只按 userId+masterId；删除会话/消息不删暗面图（新增单测）；sessionId/sourceMessageId 仅保留为生成上下文审计。归档会长不可再生成（prepareDarkSceneSource 拒绝 archivedAt；runDarkSceneWork 生成前后双重校验，防止在途任务塞孤儿图）。
+- **暗面图库单删 / 多选删 / 全选**：`DarkSceneGallery` 每张 checkbox、工具栏「全选 / 取消全选」「已选 N 张」「删除选中 (N)」、大图页「删除这张」；删除前确认、成功后更新右栏张数与空态，失败内嵌报错。新增 `DELETE /api/chat/dark-scenes {masterId, ids}` 与 helper `deleteDarkSceneImages` / `deleteAllDarkSceneImagesForMaster`（删 master_dark_images 行 + data/dark-scenes 文件；按 user+master 过滤）。
+- **删会长卡时询问暗面图**：点删除先实时读该会长暗面数量；有图时弹三选一 Modal——取消 / 仅删会长，保留暗面图 / 删除会长并删 N 张暗面图（含说明与数量）。新增 `/api/masters/delete {masterId, deleteDarkImages}`；`archiveMaster(..., now, opts)` 第 5 参并返回 `{darkImagesDeleted, darkImagesKept}`。保留仅保留本机记录/文件（暂无归档会长查看入口）；并删永久删记录+文件。
+- **测试**：新增 `tests/server/darkSceneDeletion.test.ts`（6 条）→ 全量 **53 文件 / 534 条**全过，tsc 0 错。`scripts/qa-dark-gallery-delete.mjs` 用真实数据副本（20+2 张暗面 + 给 048 造 2 张）→ **36/36 PASS，console 0 error**：20→19→17→0、全选/取消全选、刷新持久化；删卡取消/保留（144 仍 2 张）/并删（048 0 张）；旧 scenes 11 未动。
+- 构建安装 **2.0.0 (2026122001)**；文档同步 README / IMAGE-MODULE / DESKTOP-APP（顶部 2026-12-20 增补覆盖旧消息级配图描述）。
+
+
 ## 修复 — 2026-12-19 · Finder 启动时 Venice 请求未走系统代理
 
 - **现象**：点确认后一直显示「连接 Venice 失败：fetch failed。请检查网络 / 代理后重试。」

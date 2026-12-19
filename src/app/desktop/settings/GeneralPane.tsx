@@ -262,7 +262,7 @@ export default function GeneralPane({ initial }: { initial: SettingsState }) {
         kicker="THE HIDDEN DOOR"
         title="开启 R18 内容？"
         icon={<LockKeyhole size={18} strokeWidth={1.7} />}
-        message="开启后，酒馆（聊天）模式会使用更直白的成人向描写准则，情景配图也不再审查；主厅与会长卡的「暗面肖像」只在这时显示。请确认你已成年，并愿意把这些内容保存在本机。"
+        message="开启后，酒馆（聊天）模式会使用更直白的成人向描写准则；主厅与会长卡的「暗面肖像」与暗面时刻只在这时显示。请确认你已成年，并愿意把这些内容保存在本机。"
         confirmText="确认开启"
         cancelText="暂不开启"
         tone="danger"

@@ -15,7 +15,7 @@ interface TabDef {
 const TABS: TabDef[] = [
   { key: "general", label: "协会", sub: "偏好 · 字号 · 冒险者卡", icon: ScrollText },
   { key: "model", label: "模型与渠道", sub: "DeepSeek / Go / 自定义", icon: Cpu },
-  { key: "image", label: "情景配图", sub: "mflux / API · 画风", icon: ImageIcon },
+  { key: "image", label: "配图与暗面", sub: "mflux / Venice · 锁脸", icon: ImageIcon },
   { key: "data", label: "数据与备份", sub: "目录 · 备份 · 应用", icon: Database },
 ];
 

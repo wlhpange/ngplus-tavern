@@ -17,6 +17,7 @@ import {
   Btn,
   EmptyState,
   Kicker,
+  Modal,
   PageShell,
   cx,
 } from "./ui";
@@ -50,7 +51,6 @@ export default function MastersPage() {
     refreshShell,
     completeOnboarding,
     toast,
-    confirm,
     openSettings,
   } = useDesktop();
 
@@ -60,6 +60,10 @@ export default function MastersPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<MasterItem | null>(null);
+  const [deleteDarkCount, setDeleteDarkCount] = useState(0);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [checkingDeleteId, setCheckingDeleteId] = useState<string | null>(null);
   const [skipping, setSkipping] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -88,7 +92,7 @@ export default function MastersPage() {
   );
   const studioMaster = studioId ? masters.find((m) => m.id === studioId) ?? null : null;
   const greetingMaster = greetingId ? masters.find((m) => m.id === greetingId) ?? null : null;
-  const pageBusy = switchingId !== null || skipping || deletingId !== null;
+  const pageBusy = switchingId !== null || skipping || deletingId !== null || checkingDeleteId !== null;
 
   const portraitCount = masters.filter((m) => Boolean(m.avatar)).length;
   const sigilCount = masters.filter((m) => !m.avatar).length;
@@ -199,47 +203,83 @@ export default function MastersPage() {
 
   const askRemove = useCallback(
     async (m: MasterItem) => {
-      if (deletingId || switchingId) return;
-      const ok = await confirm({
-        title: "删除这位会长？",
-        message:
-          "「" +
-          m.name +
-          "」的交接记录会留在协会卷宗里，但 ta 的酒馆聊天记录会一并删除。",
-        confirmText: "删除",
-        cancelText: "再想想",
-        tone: "danger",
-      });
-      if (!ok) return;
-      setDeletingId(m.id);
+      if (deletingId || switchingId || checkingDeleteId || deleteTarget) return;
+      setCheckingDeleteId(m.id);
+      setError(null);
+      let count = 0;
+      try {
+        const res = await fetch("/api/chat/dark-scenes?masterId=" + encodeURIComponent(m.id), { cache: "no-store" });
+        const d = (await res.json().catch(() => null)) as { ok?: boolean; images?: unknown[]; error?: string } | null;
+        if (!res.ok || !d?.ok || !Array.isArray(d.images)) {
+          throw new Error(d?.error ?? "没能读取暗面时刻图库。");
+        }
+        count = d.images.length;
+      } catch (e) {
+        setCheckingDeleteId(null);
+        setError("先没能读到这位会长的暗面时刻图库，所以没有删除：" + (e instanceof Error ? e.message : "网络不通"));
+        return;
+      }
+      setCheckingDeleteId(null);
+      setDeleteError(null);
+      setDeleteDarkCount(count);
+      setDeleteTarget(m);
+    },
+    [deletingId, switchingId, checkingDeleteId, deleteTarget],
+  );
+
+  const doRemove = useCallback(
+    async (alsoDeleteDark: boolean) => {
+      const target = deleteTarget;
+      if (!target || deletingId) return;
+      setDeletingId(target.id);
+      setDeleteError(null);
       setError(null);
       try {
         const res = await fetch("/api/masters/delete", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ masterId: m.id }),
+          body: JSON.stringify({ masterId: target.id, deleteDarkImages: alsoDeleteDark }),
         });
-        const data = await readJson(res);
+        const data = (await readJson(res)) as {
+          ok?: boolean;
+          error?: string;
+          darkImagesDeleted?: number;
+          darkImagesKept?: number;
+        } | null;
         const msg = errorText(data, "");
         if (!res.ok || msg) {
-          setError(msg || "删除失败，请再试一次。");
+          const text = msg || "删除失败，请再试一次。";
+          setError(text);
+          setDeleteError(text);
           return;
         }
+        const deleted = Number(data?.darkImagesDeleted ?? 0);
+        const kept = Number(data?.darkImagesKept ?? 0);
+        setDeleteTarget(null);
+        setDeleteDarkCount(0);
         setAvatarOverride((prev) => {
-          if (!(m.id in prev)) return prev;
+          if (!(target.id in prev)) return prev;
           const next = { ...prev };
-          delete next[m.id];
+          delete next[target.id];
           return next;
         });
         await refreshShell();
-        toast("「" + m.name + "」已经离开了协会。", "info");
+        if (alsoDeleteDark && deleted > 0) {
+          toast("「" + target.name + "」已经离开了协会，" + deleted + " 张暗面时刻一并删除。", "info");
+        } else if (!alsoDeleteDark && kept > 0) {
+          toast("「" + target.name + "」已经离开了协会；" + kept + " 张暗面时刻保留在本机，没有删除。", "info");
+        } else {
+          toast("「" + target.name + "」已经离开了协会。", "info");
+        }
       } catch {
-        setError("网络不通，没能删除这位会长。");
+        const text = "网络不通，没能删除这位会长。";
+        setError(text);
+        setDeleteError(text);
       } finally {
         setDeletingId(null);
       }
     },
-    [deletingId, switchingId, confirm, refreshShell, toast],
+    [deleteTarget, deletingId, refreshShell, toast],
   );
 
   const handleCreated = useCallback(
@@ -626,6 +666,69 @@ export default function MastersPage() {
 
       {importOpen ? (
         <ImportCardDialog onClose={() => setImportOpen(false)} onImported={handleImported} />
+      ) : null}
+
+      {deleteTarget ? (
+        <Modal
+          title={"删除「" + deleteTarget.name + "」？"}
+          kicker="ARCHIVE MEMBER"
+          width={540}
+          onClose={() => {
+            if (deletingId) return;
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }}
+          footer={
+            <>
+              <Btn
+                tone="ghost"
+                size="sm"
+                disabled={Boolean(deletingId)}
+                onClick={() => {
+                  setDeleteTarget(null);
+                  setDeleteError(null);
+                }}
+              >
+                取消
+              </Btn>
+              {deleteDarkCount > 0 ? (
+                <Btn
+                  tone="ghost"
+                  size="sm"
+                  disabled={Boolean(deletingId)}
+                  onClick={() => void doRemove(false)}
+                >
+                  仅删会长，保留暗面图
+                </Btn>
+              ) : null}
+              <Btn
+                tone="danger"
+                size="sm"
+                loading={deletingId === deleteTarget.id}
+                disabled={Boolean(deletingId)}
+                onClick={() => void doRemove(true)}
+              >
+                {deleteDarkCount > 0 ? "删除会长并删 " + deleteDarkCount + " 张暗面图" : "删除会长"}
+              </Btn>
+            </>
+          }
+        >
+          <p className="ngd-dialog-msg">
+            「{deleteTarget.name}」的交接记录会留在协会卷宗里，但 ta 的酒馆聊天记录、任务记录与记忆会一并删除，无法恢复。
+          </p>
+          {deleteDarkCount > 0 ? (
+            <div className="ngd-del-darkbox">
+              <strong>这位会长的暗面时刻图库有 {deleteDarkCount} 张</strong>
+              <p>删除会长时，要不要一起删除这些暗面时刻图片？</p>
+              <p className="ngd-del-darkhint">
+                选「仅删会长，保留暗面图」：图片文件与图库记录留在本机（不删文件；该会长从名册消失后暂无查看入口）。选「删除会长并删 … 张暗面图」：记录与文件一并永久删除，无法找回。
+              </p>
+            </div>
+          ) : null}
+          {deleteError ? (
+            <div className="ngd-del-error" role="alert">{deleteError}</div>
+          ) : null}
+        </Modal>
       ) : null}
     </>
   );

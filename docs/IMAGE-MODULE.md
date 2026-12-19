@@ -1,10 +1,63 @@
-# 配图模块 · 本地单模型 + Venice API + 暗面场景图（2026-12-18 / 12-19）
+# 配图模块 · 本地单模型 + Venice API + 暗面场景图（2026-12-18 / 12-19 / 12-20）
 
 本轮按验收要求完成配图模块：**只保留一个本地模型**（带 NSFW LoRA），并在聊天右栏加入 **明面 / 暗面自由切换** 与独立的 **暗面场景图库**。
 
 ![暗面右栏](screenshots/desktop/15-dark-rail.jpg)
 
 > 更多截图：[16-dark-gallery.jpg](screenshots/desktop/16-dark-gallery.jpg) · [13-settings-image.jpg](screenshots/desktop/13-settings-image.jpg)
+
+## 2026-12-20 增补：移除消息级配图 · 暗面图库可删/多选/全选 · 删卡询问
+
+![暗面时刻相册 · 多选删除](screenshots/desktop/19-dark-gallery-manage.jpg)
+
+> 新版相册：复选框 + 已选 N 张 + 全选 + 删除选中（截图用 demo 数据与占位图）。
+
+> 本节覆盖下面 2026-12-19 增补里关于「消息级·为这一幕配图」的流程与截图：那套入口已全部移除；其余 Venice API / 可编辑请求框（现在只服务暗面）保持不变。
+
+### 1. 酒馆消息泡下不再有图片生成
+
+- 移除 UI：MessageRow 的「为这一幕配图」按钮、消息图缩略图、「正在作画」状态；HomePage 的 sceneBusy / scenePreparing / generateScene 轮询与 scene 预览/提交分支全部删除；请求弹层现在只由暗面「生成当前暗面场景」打开。
+- 设置：删除「开启情景配图」开关与「测试生图」的 `image.enabled` 门禁（测试生图不再要求旧开关）；`image.enabled` 字段保留仅为兼容，不再影响前台。设置栏「情景配图」改为「配图与暗面」，页内文案改为暗面专属（lead / Venice Key 说明 / LoRA 说明 / 数据备份说明同步）。
+- 旧数据未删：真实库 11 张消息配图（`data/scenes/`）与 chat_log 记录保留；旧路由 `/api/chat/image` 也保留（兼容/历史），但前台不再调用、旧消息图不再显示。若要清旧图或迁入暗面库需另做迁移。
+- 音频/任务等页面同用 MessageRow——一并去掉消息级生图入口。
+
+### 2. 暗面图库按会长归档，不跟对话
+
+- 图库列表与删除只按 userId + masterId 过滤；`master_dark_images.sessionId / sourceMessageId` 只作生成上下文审计，不参与图库归属。**删除 chat session / 消息不会删除暗面图**（新增单测：deleteSession 后记录与文件仍在）。
+- 生成仍依据点按钮时的当前会话最新一条会长回复（按当前场景）；但生成后属于该会长图库，不跟某段对话绑定。
+- 归档会长不可再生成：`prepareDarkSceneSource` 拒绝 `archivedAt`；`runDarkSceneWork` 生成前后都校验 archivedAt，避免删卡瞬间的在途任务往归档会长图库塞孤儿图。
+
+### 3. 暗面图库的单删 / 多选 / 全选
+
+- `DELETE /api/chat/dark-scenes`：body `{masterId, ids}`，只删属于当前 user+master 的 id；返回 `{ok, deletedIds, deletedFiles, images, job}`；同时删 `master_dark_images` 行与 `data/dark-scenes/` 文件。
+- helper：`deleteDarkSceneImages(db,userId,masterId,ids)`、`deleteAllDarkSceneImagesForMaster(db,userId,masterId)`（`src/server/image/darkScenes.ts`；按 user+master 过滤，越权 id 自动忽略）。
+- UI `src/app/desktop/DarkSceneGallery.tsx`：
+  - 每张左上角 checkbox；工具栏「全选 / 取消全选」「已选 N 张」「删除选中 (N)」；未选时删除按钮禁用。
+  - 点缩略图进大图；footer「删除这张」，删后自动回网格。删除前都要 confirm（单张/批量文案不同）；成功后 `onDeleted(ids)` 更新 HomePage `darkImages` 与右栏张数。
+  - 相册顶部文案：「共 N 张 · 暗面时刻按会长归档，不属于某一段对话…」；空态也说明按会长归档。
+  - 选中项金色描边 + 金底色勾选；错误内嵌显示；删除中按钮 loading；ESC/关闭在 busy 时忽略。
+- 实跑 20→单删 19→多选 2 删 17→全选 17→取消全选清空 → 全选删空 → 空态；右栏 0；刷新重载后仍 0；API 与文件对账一致；旧消息图 `scenes` 11 文件未动。
+
+### 4. 删会长卡时询问暗面时刻图片
+
+- Server：`archiveMaster(db,userId,masterId,now,opts)` 新增第 5 参数 `{ deleteDarkImages?: boolean }`（旧调用兼容，第 4 个 `now` 不变），返回 `{ok, darkImagesDeleted, darkImagesKept}`。true→删该会长全部暗面记录+文件；false/缺省→保留（原行为）。
+- API：`POST /api/masters/delete` 接受 `{masterId, deleteDarkImages?: boolean}`，返回统计。
+- UI `MastersPage`：点「删除」先 `GET /api/chat/dark-scenes?masterId=…` 取**实时**图片数（不依赖可能过期的列表数据），再开 Modal：
+  - 标题 删除「X」？展示「这位会长的暗面时刻图库有 N 张」。
+  - 三按钮：**取消** / **仅删会长，保留暗面图** / **删除会长并删 N 张暗面图**。
+  - 取消：无变化；保留：记录与文件都在（该会长归档后暂无查看入口）；并删：记录与文件永久删除、不可找回。失败在弹层内报错；成功后 toast 带 删除/保留 数量。
+  - 该会长没有暗面图时，弹窗只显示 取消 / 删除会长。
+- 旧 Web `src/app/masters/select.tsx` 无路由引用、未改（不带参默认保留）；桌面版才有询问 UI。
+
+### 5. 验证 / 构建
+
+- 单测新增 `tests/server/darkSceneDeletion.test.ts`（6 条：按 id 删除只动本人本会长的图与文件、空/无效 id 幂等、deleteAll 只清该会长、删会话不动图、archive 默认保留 2 张、archive+deleteDarkImages 删 2 张并核对文件）→ 全量 **53 文件 / 534 条**全过；`tsc --noEmit` 0 错。
+- 安装版 dist E2E `scripts/qa-dark-gallery-delete.mjs`：基于真实数据副本（22 张暗面图：9dd… 20、144… 2；另为 048… 塞 2 张 QA 合成图；unarchive 这两个自定义会长并在 QA 副本里置空它们已失效的头像）→ **36/36 checks PASS，console error 0**。
+  - Phase 1：酒馆消息泡无「为这一幕配图」/无消息图/无「正在作画」；暗面 20→单删 19→多选删 2→17→全选/取消全选→全选删空→空态；右栏 0；刷新后 0；API 一致。
+  - Phase 2：144… 删卡弹窗显示 2 张 → 取消仍 2 张 → 「仅删会长，保留暗面图」后卡消失、图库仍 2 张；048… 删卡选「删除会长并删 2 张暗面图」→ 卡消失、图库 0、文件删；/api/masters 都不再列出这两张卡。
+  - 结束核对：144 归档留 2 图+文件；048 归档 0 图；9dd 0 图；dark 文件 2；scenes 11 未动。
+- 构建 tag **2026122001**（2.0.0）。
+- 已知限制：选「保留暗面图」后暂无已归档会长的查看入口（只留本机数据/文件）；旧消息配图仍在 data/scenes 但不显示；删除提示只在桌面 UI，直接调 API 不传 deleteDarkImages 默认保留；图片删除无回收站。
 
 ## 0. 2026-12-19 增补：Venice 云端 R18 API + 可编辑请求预览
 

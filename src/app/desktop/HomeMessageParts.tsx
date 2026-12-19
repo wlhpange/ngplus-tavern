@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUp, Loader2, Plus, Trash2, Wand2, X } from "lucide-react";
+import { ArrowUp, Loader2, Plus, Trash2, X } from "lucide-react";
 import { ATTR_LABEL, KIND_LABEL, itemDisplay } from "@/lib/labels";
 import ChatText from "@/components/ChatText";
 import { Avatar, Btn, Modal, Spinner, cx, fmtTime } from "./ui";
@@ -52,27 +52,17 @@ export interface MessageRowProps {
   message: ApiMessage;
   avatarURL: string | null;
   masterName: string;
-  sceneBusy: boolean;
-  canImage: boolean;
   onDelete: (id: string) => void;
-  onGenerateScene: (id: string) => void;
-  onOpenImage: (url: string) => void;
 }
 
 export const MessageRow = memo(function MessageRow({
   message,
   avatarURL,
   masterName,
-  sceneBusy,
-  canImage,
   onDelete,
-  onGenerateScene,
-  onOpenImage,
 }: MessageRowProps) {
   const mine = message.role === "user";
   const sender = message.sender || (mine ? "你" : masterName);
-  const busy = sceneBusy || Boolean(message.generating);
-  const showImageAction = canImage && !mine && !message.image;
   return (
     <div className={cx("ngd-msgrow", mine ? "is-user" : "is-master")}>
       {mine ? null : <Avatar name={sender} url={avatarURL} size={28} className="ngd-msgavatar" />}
@@ -80,7 +70,6 @@ export const MessageRow = memo(function MessageRow({
         <div className="ngd-msgmeta">
           <span className="ngd-msgsender">{sender}</span>
           <span className="ngd-msgtime">{fmtTime(message.createdAt)}</span>
-          {!mine && message.generating ? <span className="ngd-msg-generating">在灯下作画</span> : null}
           <button
             type="button"
             className="ngd-msgdele"
@@ -94,28 +83,6 @@ export const MessageRow = memo(function MessageRow({
         <div className="ngd-bubble">
           <ChatText text={message.content} />
         </div>
-        {message.image ? (
-          <button
-            type="button"
-            className="ngd-msg-image"
-            onClick={() => onOpenImage(message.image as string)}
-            title="查看大图"
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={message.image} alt="此景配图" loading="lazy" />
-          </button>
-        ) : null}
-        {showImageAction ? (
-          <div className={cx("ngd-msg-tools", busy && "is-busy")}>
-            {busy ? (
-              <span className="ngd-msg-generating"><Loader2 size={11} className="ngd-spin" /> 正在为这一幕作画…</span>
-            ) : (
-              <button type="button" className="ngd-msg-toolbtn" onClick={() => onGenerateScene(message.id)}>
-                <Wand2 size={11} strokeWidth={1.7} /> 为这一幕配图
-              </button>
-            )}
-          </div>
-        ) : null}
       </div>
     </div>
   );

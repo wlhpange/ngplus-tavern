@@ -62,7 +62,7 @@ const APP_INFO: { label: string; value: string; mono?: boolean }[] = [
 
 const BACKUP_STEPS: { title: string; text: string }[] = [
   { title: "完全退出协会", text: "等本地服务停下，避免数据库写到一半时被复制。" },
-  { title: "复制整个数据目录", text: "包含 ngplus.db、会长头像、聊天背景与情景配图；备份时整个文件夹一起拷走。" },
+  { title: "复制整个数据目录", text: "包含 ngplus.db、会长头像、聊天背景与暗面时刻等图片；备份时整个文件夹一起拷走。" },
   { title: "换机时放回原处", text: "把目录放回同样的位置，再打开协会即可接着用。" },
 ];
 
@@ -100,7 +100,7 @@ export default function DataPane() {
       <PaneHead
         kicker="THE LEDGER ROOM"
         title="数据与备份"
-        lead="所有数据都在本机的一个文件夹里：SQLite 数据库、会长头像、聊天背景与情景配图。备份时把整个文件夹拷走即可；删掉它等于清档。"
+        lead="所有数据都在本机的一个文件夹里：SQLite 数据库、会长头像、聊天背景与暗面时刻等图片。备份时把整个文件夹拷走即可；删掉它等于清档。"
         right={<Badge tint="aqua" icon={<ShieldCheck size={10} strokeWidth={1.9} />}>仅存本机</Badge>}
       />
 

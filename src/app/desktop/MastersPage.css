@@ -264,3 +264,10 @@
   .ngd-mst-lockcard { width: 100%; max-width: 264px; }
   .ngd-mst-studio-foot { flex-direction: column-reverse; align-items: stretch; }
 }
+
+/* 2026-12-20 · 删卡时暗面时刻图片选择弹层 */
+.ngd-del-darkbox { margin-top: 12px; padding: 12px 14px; border: 1px solid rgba(240, 118, 128, 0.38); border-radius: 11px; background: rgba(240, 118, 128, 0.07); }
+.ngd-del-darkbox strong { display: block; font-size: calc(12px * var(--ui-scale)); color: var(--n-text); }
+.ngd-del-darkbox p { margin: 6px 0 0; font-size: calc(10.5px * var(--ui-scale)); line-height: 1.7; color: var(--n-muted); }
+.ngd-del-darkbox .ngd-del-darkhint { color: var(--n-faint); font-size: calc(9.5px * var(--ui-scale)); }
+.ngd-del-error { margin-top: 10px; padding: 8px 11px; border: 1px solid rgba(240, 118, 128, 0.45); border-radius: 9px; color: #ffb3b9; font-size: calc(10.5px * var(--ui-scale)); }

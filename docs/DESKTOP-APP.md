@@ -75,7 +75,7 @@
 ## 界面与功能
 
 - **推门**：星空 / 金线拱门的第一屏，进入后新档走「择主」，已有存档直接进主厅。
-- **主厅 · 任务 / 酒馆**：同一页双模式。任务模式接委托与结算，酒馆模式按会话保留开场白、背景与对白；SSE 流式回复；可删消息、为单条消息配图并轮询结果、换开场白、编辑开场白；右栏是会长肖像、冒险者数据、最近委托 / 对话卷宗。**暗面**模式下右栏还有独立的「暗面时刻」相册：以明面肖像为参考、严格按当前一幕生成，每点一次存一张。
+- **主厅 · 任务 / 酒馆**：同一页双模式。任务模式接委托与结算，酒馆模式按会话保留开场白、背景与对白；SSE 流式回复；可删消息、换开场白、编辑开场白；右栏是会长肖像、冒险者数据、最近委托 / 对话卷宗。**暗面**模式下右栏还有独立的「暗面时刻」相册：以明面肖像为参考、严格按当前一幕生成，每点一次存一张；图库可单删/多选/全选删除，删会长卡时会询问是否一并删图。
 - **会长与夜航肖像**：常服 `avatar`、暗面 `avatar_alt`，无图时用金线星象牌兜底；聊天右栏 hero 下方可 **明面 / 暗面** 自由切换（暗面需 R18 开启且有 `avatar_alt`）；可上传、移除、从数据目录找回头像；开场白编辑、新建/导入/删除会长、onboarding 择主都在这一页。
 - **委托告示板**：任务档案、筛选、详情、完成/部分完成、接取/放弃、取消与结算；新建委托；历史归档筛选。
 - **冒险者档案**：段位徽章、等级与经验、六维星图与属性条、称号、图鉴、每周讨伐、金币账本、导出 CSV / Markdown。
@@ -99,6 +99,15 @@
 - 新后端/contract：`src/server/image/venice.ts`、`src/server/image/request.ts`、`src/app/desktop/ImageRequestModal.tsx`；`/api/chat/image` 与 `/api/chat/dark-scenes` 新增 `action:"preview" | "confirm"`，`startSceneJob` / `startDarkSceneJob` 接受 `options`（finalPrompt/backend/model/width/height/aspectRatio/negativePrompt/safeMode）。原有本地直出路径保留。
 - 详见 [IMAGE-MODULE.md](./IMAGE-MODULE.md) 的 2026-12-19 增补章节。
 
+### 配图模块增补（2026-12-20）：移除消息级配图 · 暗面图库删除/多选/全选 · 删卡询问
+
+- **消息级配图移除**：酒馆/任务消息泡下的「为这一幕配图」按钮、消息配图、轮询与「开启情景配图」设置开关全部移除；请求预览弹层只剩暗面入口。旧 11 张消息配图仍留在 `data/scenes/`（不显示、不删）；`/api/chat/image` 旧路由保留兼容但不被前台调用。设置栏「情景配图」→「配图与暗面」，页内文案改为暗面专属。
+- **暗面图库管理**：`DarkSceneGallery` 每张带复选框；工具栏「全选 / 取消全选」「已选 N 张」「删除选中 (N)」；大图页「删除这张」。删除前确认（记录 + 文件一起删，不可找回），成功后更新右栏张数。`DELETE /api/chat/dark-scenes {masterId, ids}` 仅删本人本会长的 id。
+- **暗面图按会长归档、不跟对话**：删会话/消息不会删暗面时刻（单测覆盖）；列表与删除只按 userId+masterId 过滤；归档会长不可再生成（prepare/run 双重 archivedAt 校验）。
+- **删会长卡时询问暗面图**：先实时读该会长暗面数量；有图时三选一弹窗——取消 / 仅删会长，保留暗面图 / 删除会长并删 N 张暗面图（`POST /api/masters/delete` 新 `deleteDarkImages`；`archiveMaster` 第 5 参 + 返回统计）。保留仅留本机数据，目前没有归档会长的查看入口；并删会记录+文件永久删除。
+- **验证**：新增 `tests/server/darkSceneDeletion.test.ts`（6 条）→ 53 文件 / 534 条；`scripts/qa-dark-gallery-delete.mjs` 基于真实数据副本（22 张暗面图 + QA 合成）→ **36/36 检查通过、console 0 error**：20→19→17→0、全选/取消全选、刷新持久化；144… 保留分支仍 2 张、048… 并删分支 0 张、取消无副作用。详见 [IMAGE-MODULE.md](./IMAGE-MODULE.md) 2026-12-20 增补。
+
+
 ## 设计系统 · 夜航会馆
 
 - 深墨蓝黑底 + 金色主线 + 青玉点光 + 少量紫/玫角色彩；宋体标题 + 等宽小标 + 清晰正文。
@@ -118,7 +127,7 @@ scripts/build-electron.sh --install
 - 产物：`dist/二周目协会.app`；安装到 `/Applications/二周目协会.app`（会替换旧版）。
 - `--install` 成功后会移除 `dist/二周目协会.app` 同名副本——否则 Finder/Spotlight 会搜到两个同名 app（且 dist 副本可能带旧 Electron 图标缩略图）。需要保留分发产物时，不带 `--install` 构建。
 - `--install` 会先检查安装版是否正在运行：运行中会中止并提示先 ⌘Q；确认退出后用临时目录 ditto 再替换，不会在运行中删掉 app。
-- 本次最终构建标签：`2026121902`（`/Applications/二周目协会.app` 即此版本，2026-12-19 代理修复；`2026121901` 为 Venice 增补，`2026121721` 为前一版）。
+- 本次最终构建标签：`2026122001`（`/Applications/二周目协会.app` 即此版本，2026-12-20 暗面图库删除/消息级配图移除；`2026121902` 代理修复，`2026121901` Venice 增补）。
 - 脚本会生成干净的 `Backend/seed-data/ngplus.db`，不触碰用户真实数据。
 - **后端出站代理**：`electron/proxy.cjs` + `startBackend()` 会依次取 `NGPLUS_PROXY` → 已有 HTTP(S)_PROXY → macOS `scutil --proxy`，注入 `NODE_USE_ENV_PROXY=1`、HTTP(S)_PROXY、`NO_PROXY=localhost,127.0.0.1,::1`；并在 backend.log 记 `outbound proxy: system 127.0.0.1:7897`。`electron/proxy.cjs` 已加入 build 复制清单（main/preload/loading/proxy）。
 - 干净克隆无需先手动下载 Electron：脚本检测到 `node_modules/electron/dist/Electron.app` 缺失时会执行 `node node_modules/electron/install.js`。
@@ -139,7 +148,7 @@ scripts/build-electron.sh --install
 
 ## 验证与手感
 
-最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026121902)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：52 个文件 / 528 条通过；`pnpm exec tsc --noEmit`：0 错。
+最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026122001)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：53 个文件 / 534 条通过；`pnpm exec tsc --noEmit`：0 错。
 
 > 2026-12-17 晚另做了一轮 bug 巡检：3 份只读静态审查 + 安装版动态回归，修复了运行时缓存自包含、Electron 自动下载、退出等待/后端自动恢复、Home 流式与加载竞态、导出上限、记忆/世界书/委托竞态等。详见 [BUG-TEST.md](./BUG-TEST.md)。
 
@@ -150,6 +159,8 @@ scripts/build-electron.sh --install
 > 2026-12-19 代理修复：从 Finder 启动的 app 不继承终端 proxy env，直连 api.venice.ai 会超时（实测直连 8s timeout，走系统代理 1.1s 200）。新增 system proxy 自动注入（`electron/proxy.cjs` + `startBackend`）；`scripts/build-electron.sh` 补复制 `proxy.cjs`；venice fetch 错误带 cause code 并写 backend.log。Finder 等价 QA（dist 启动时删掉所有 proxy env）：backend.log `outbound proxy: system 127.0.0.1:7897` → 暗面 Qwen Edit 8s 出图成功（$0.04）、console 0 error。新增 `tests/server/proxy.test.ts` → 52 文件 / 528 条。
 
 ### 安装版 Electron 真机（Playwright `_electron`，1440×900）
+
+> 2026-12-20 暗面图库/删卡增补：dist 版（2026122001）用真实数据副本跑 `qa-dark-gallery-delete.mjs` → 36/36、console 0 error；消息泡无生图入口；删除会话不动暗面图；删卡保留/并删两分支与文件状态均核对。
 
 - **全页巡检**：主厅任务 / 酒馆、委托、角色、商店、技能、世界书、记忆书、记录、会长、设置（4 个页签）均无 console error / pageerror、无横向溢出、无占位文本。
 - **冷启动 onboarding**（全新空数据目录，自动播种）：推门 → 择主（4 卡）→「选 TA 执掌」→ 主厅；「先不选，直接进门」→ 主厅。两条路径都无错误。
@@ -184,6 +195,7 @@ scripts/build-electron.sh --install
 - `scripts/qa-dark-scene-regression.mjs`：重启图库、R18 关闭门禁、设置保存、消息级情景图回归
 - `scripts/qa-venice-request-modal.mjs`：Venice API 可编辑请求弹层端到端（先预览不扣费 → 取消 → Qwen Edit → WAI → 本地生成 → 消息 WAI / Lustify → 设置页）
 - `scripts/qa-venice-system-proxy.mjs`：Finder 等价（启动时删除 proxy env）验证系统代理自动注入 + 暗面 Qwen Edit 出图（需 VENICE_API_KEY 环境变量）
+- `scripts/qa-dark-gallery-delete.mjs`：暗面图库单删/多选/全选/空态 + 删会长保留/并删（需先用真实数据副本准备 `/tmp/ngplus-delqa-*`）
 - `scripts/setup-image-models.sh`：下载 FLUX.2 klein 4B Q4 + 两枚 LoRA 到 App Support 并校验 SHA-256
 - `scripts/qa-all-pages.mjs`：Chrome 1440×900（可带 `NGD_SCALE=1.4`）
 - `scripts/qa-character.mjs`、`qa-shop-skills.mjs`、`qa-masters-*.mjs`、`qa-records.mjs`：页面级回归（子任务产出）
@@ -191,7 +203,7 @@ scripts/build-electron.sh --install
 
 ## 截图
 
-全 20 张截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)（配图模块相关截图为 1600px 宽，其余 1440×900 @2x）：
+全 21 张截图位于 [`docs/screenshots/desktop/`](./screenshots/desktop/)（配图模块相关截图为 1600px 宽，其余 1440×900 @2x）：
 
 | | |
 |---|---|
@@ -202,9 +214,10 @@ scripts/build-electron.sh --install
 | [07-worldbook](./screenshots/desktop/07-worldbook.jpg) · [08-memory](./screenshots/desktop/08-memory.jpg) | 世界书 / 记忆书 |
 | [09-records](./screenshots/desktop/09-records.jpg) · [10-masters](./screenshots/desktop/10-masters.jpg) | 聊天记录 / 会长们与夜航肖像 |
 | [11-settings-general](./screenshots/desktop/11-settings-general.jpg) · [12-settings-model](./screenshots/desktop/12-settings-model.jpg) | 设置 · 协会 / 模型 |
-| [13-settings-image](./screenshots/desktop/13-settings-image.jpg) · [14-settings-data](./screenshots/desktop/14-settings-data.jpg) | 设置 · 配图与暗面（2026-12-19 Venice 更新）/ 数据 |
+| [13-settings-image](./screenshots/desktop/13-settings-image.jpg) · [14-settings-data](./screenshots/desktop/14-settings-data.jpg) | 设置 · 配图与暗面（2026-12-20 更新，已无情景配图开关）/ 数据 |
 | [15-dark-rail](./screenshots/desktop/15-dark-rail.jpg) · [16-dark-gallery](./screenshots/desktop/16-dark-gallery.jpg) | 暗面右栏 · 明暗切换 / 暗面时刻相册 |
-| [17-request-preview](./screenshots/desktop/17-request-preview.jpg) · [18-request-preview-scene](./screenshots/desktop/18-request-preview-scene.jpg) | 暗面请求预览 / 消息情景请求预览（可编辑） |
+| [17-request-preview](./screenshots/desktop/17-request-preview.jpg) · [18-request-preview-scene](./screenshots/desktop/18-request-preview-scene.jpg) | 暗面请求预览 / 消息情景请求预览（旧界面，已随消息级配图移除） |
+| [19-dark-gallery-manage](./screenshots/desktop/19-dark-gallery-manage.jpg) | 暗面时刻相册 · 复选框 / 全选 / 删除选中（demo 占位图） |
 
 ## 清理与归档
 

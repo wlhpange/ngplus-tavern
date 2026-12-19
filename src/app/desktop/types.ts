@@ -85,7 +85,7 @@ export interface MasterBrief {
   name: string;
 }
 
-/** 暗面场景图（独立于消息情景配图）：按会长聚合的图库条目。 */
+/** 暗面场景图：按会长聚合的图库条目（归属于会长，不跟某段对话绑定）。 */
 export interface DarkSceneImage {
   id: string;
   masterId: string;

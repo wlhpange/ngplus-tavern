@@ -159,7 +159,7 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // 本地生图（情景配图）：保存设置
+  // 生图（暗面场景图）：保存设置
   if (body.action === "saveImage") {
     setImageSettings(db, body.image ?? {});
     return NextResponse.json(fullSettingsState(db, userId));
@@ -174,12 +174,6 @@ export async function POST(req: NextRequest) {
   // 本地生图：连通性 / 效果测试——生成一张样例图返回，不挂到任何消息
   if (body.action === "testImage") {
     const cfg = getImageConfig(db);
-    if (!cfg.enabled) {
-      return NextResponse.json(
-        { ok: false, error: "先在「本地生图」里打开开关。" },
-        { status: 400 },
-      );
-    }
     const scene = (body.imagePrompt ?? "").trim() || "a quiet room at dusk, warm lamp light";
     const prompt = buildScenePrompt(cfg.style, scene);
     const startedAt = Date.now();
