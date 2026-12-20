@@ -142,6 +142,21 @@ try {
   await page.waitForTimeout(150);
   await page.screenshot({ path: "/tmp/ngplus-replyqa-01b-options.png" });
 
+  // ---- 展开态应完整显示 8 条（长选项不被裁切），且输入框仍在窗口内 ----
+  const geom = await page.evaluate(() => {
+    const grid = document.querySelector(".ngd-replyopts-grid");
+    const cards = Array.from(document.querySelectorAll(".ngd-replyopt"));
+    const last = cards[cards.length - 1];
+    const composer = document.querySelector(".ngd-composer");
+    if (!grid || !last || !composer) return null;
+    const gr = grid.getBoundingClientRect();
+    const lr = last.getBoundingClientRect();
+    const cr = composer.getBoundingClientRect();
+    return { count: cards.length, scrollH: grid.scrollHeight, clientH: grid.clientHeight, gridBottom: gr.bottom, lastBottom: lr.bottom, lastH: lr.height, composerBottom: cr.bottom, innerH: window.innerHeight };
+  });
+  check("展开态 8 条全部在滚动区内完整显示（无内部裁切）", Boolean(geom) && geom.count === 8 && geom.scrollH <= geom.clientH + 1 && geom.lastBottom <= geom.gridBottom + 1, geom ? "lastH=" + Math.round(geom.lastH) + " scrollH=" + geom.scrollH + " clientH=" + geom.clientH : "no-geom");
+  check("选项展开时输入框仍在窗口内", Boolean(geom) && geom.composerBottom <= geom.innerH + 1, geom ? "composerBottom=" + Math.round(geom.composerBottom) + " innerH=" + geom.innerH : "no-geom");
+
   // ---- 可收起 / 再展开 ----
   const expandedHeight = (await page.locator(".ngd-replyopts").boundingBox()).height;
   await page.locator(".ngd-replyopts-collapse").click();

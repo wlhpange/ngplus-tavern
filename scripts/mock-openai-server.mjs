@@ -11,14 +11,14 @@ const DARK_SCENE_REPLY_EN = "A young woman leans by an open window at night, loo
 const SCENE_REPLY_EN = "A young woman with long blue hair and a white nightgown leans by an open window at night, looking back over her shoulder, wind lifting the sheer curtain, warm lamp light, city lights outside, cinematic lighting.";
 const REPLY_OPTIONS_JSON = JSON.stringify({
   options: [
-    { style: "正常", text: "（放下杯子）我确实还没想走，想再坐一会儿。" },
-    { style: "搞怪", text: "（夸张地捂住胸口）被你一句话命中，我当场倒地。" },
-    { style: "幽默", text: "路过？我明明是专程来蹭你这杯茶的。" },
-    { style: "神人", text: "（严肃地掏出小本子）请问，舍不得走这个症状挂哪个科？" },
-    { style: "调情", text: "（凑近一点）那我要是真舍不得，你打算怎么留我？" },
-    { style: "流氓", text: "（把杯子推回去，笑得不太正经）茶先放着，先说说你要怎么陪我。" },
-    { style: "主动", text: "（伸手按住你的杯沿）别躲，看着我说完再走。" },
-    { style: "温柔", text: "（轻声）你累了的话，我陪你坐到你想走为止。" },
+    { style: "正常", text: "（放下杯子，认真看着你）我确实还没想走，想再坐一会儿，听你把今晚的话慢慢说完。" },
+    { style: "搞怪", text: "（夸张地捂住胸口往后一靠）被你这句话命中，我当场倒地，连手里的茶都差点洒出来。" },
+    { style: "幽默", text: "路过？我明明是专程来蹭你这杯茶的，顺便看看某人会不会假客气地留我住一晚。" },
+    { style: "神人", text: "（严肃地掏出小本子）请问，舍不得走这个症状挂哪个科？挂号费能走协会账本报销吗？" },
+    { style: "调情", text: "（凑近一点，压低声音）那我要是真舍不得走，你打算怎么留我？先说好，光一杯茶可不够。" },
+    { style: "流氓", text: "（把杯子推回去，笑得不太正经）茶先放着，先说说你打算怎么陪我，别光顾着给我续杯。" },
+    { style: "主动", text: "（伸手按住你的杯沿）别忙着收杯子，看着我把话说完再走——今晚我想多坐一会儿，就坐你旁边。" },
+    { style: "温柔", text: "（轻声，把茶又续上）你累了的话就靠着坐会儿，我陪你到你想走为止，不催你，也不赶你。" },
   ],
 });
 // 字数档位 E2E：按 system prompt 的硬性区间生成一段精确落区间的中文回复。

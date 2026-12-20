@@ -1,5 +1,11 @@
 # 更新日志
 
+## 回复选项展开态完整显示（修复 G/H 被裁切） — 2026-12-20
+
+- **问题 / 原因**：截图与实测发现，8 个选项每条约 2–3 行时，选项滚动区原 `max-height: 26vh` 只够约 3 行，G/H 被半截裁切。
+- **修复**：`src/app/desktop/HomePage.css` 的 `.ngd-replyopts-grid` 的 `max-height` 从 `26vh` 改为 `min(48vh, 440px)`；`overflow-y: auto` 与 `overscroll-behavior: contain` 保留作为极长文案 / 矮窗口兜底；收起 / 展开与手动生成行为不变。
+- **验证 / 构建 / 截图**：`scripts/mock-openai-server.mjs` 的 8 条选项文案加长到约 50 字/条（2 行卡，贴近截图场景）；`scripts/qa-reply-length-options.mjs` 新增 2 条几何断言——展开态 8 条全部在滚动区内完整显示（`scrollHeight <= clientHeight + 1` 且最后一张 bottom <= 网格 bottom；实测 scrollH=306 / clientH=306 / lastH=72），输入框仍在窗口内（composerBottom=835 < innerH=900）→ E2E **62/62 PASS，console errors 0**；单元测试未变 **55 文件 / 558 条**，tsc 0 错。截图 20–24 全部刷新（仍 26 张）：`20-reply-controls.jpg` 为 8 条长选项展开完整可见 + 字数小胶囊。构建标签 **2026122005**，安装版 **2.0.0 (2026122005)**。
+
 ## 回复选项全手动 + 世界书加权 — 2026-12-20
 
 - **全部改为手动生成**：HomePage 删除自动请求与 `hasUserMessage` 判断；effect 只在换消息 / 切会话 / 切模式 / 刷新时清掉旧批次。只要最后一条是会长回复（开场白或每轮真实回复；有历史 / 新会话 / 刷新 / 切会话后都一样）且当前无选项，就显示「生成回复选项」小按钮 + 提示「不自动生成 · 点一下按上文 + 世界书来写」；只有点击才 `POST /api/chat/reply-options`，返回后显示 6–8 条选项，可收起 / 展开。点选项或手打发出后，下一轮会长回复落地时旧选项清除、按钮再次出现——**绝不自动请求**。
