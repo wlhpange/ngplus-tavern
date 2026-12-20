@@ -368,8 +368,10 @@
 .ngd-replyopts-state { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; padding: 4px 3px; font-size: calc(10px * var(--ui-scale)); line-height: 1.55; color: var(--n-muted); }
 .ngd-replyopts-state.is-error { color: var(--n-danger); }
 .ngd-replyopts-retry { flex: 0 0 auto; padding: 0; border: 0; background: transparent; color: var(--n-gold); font-size: inherit; text-decoration: underline; }
-/* 展开态优先完整显示 8 条选项（常见 2–3 行文案）；极长文案或矮窗口才内部滚动，不再把末行切成半截。 */
+/* 5 条（R18 开）/ 4 条（R18 关）：展开态优先完整显示；极长文案或矮窗口才内部滚动，不把末行切成半截。 */
 .ngd-replyopts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; max-height: min(48vh, 440px); overflow-y: auto; overscroll-behavior: contain; padding-right: 2px; }
+/* 5 条时最后一张 R18 跨两列，避免末行落单；4 条时保持双列。 */
+.ngd-replyopt:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .ngd-replyopts-grid { scrollbar-width: thin; scrollbar-color: rgba(231, 189, 121, 0.32) transparent; }
 .ngd-replyopts-grid::-webkit-scrollbar { width: 6px; }
 .ngd-replyopts-grid::-webkit-scrollbar-track { background: transparent; }

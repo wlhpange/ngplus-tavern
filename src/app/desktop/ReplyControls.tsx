@@ -123,12 +123,11 @@ export function ReplyLengthControl({
 // MARK: - AI 风月式回复选项
 
 function styleTone(style: string): string {
+  if (/r18/i.test(style) || style.includes("成人")) return "danger";
   if (style.includes("正常")) return "normal";
-  if (style.includes("搞怪") || style.includes("抽象")) return "violet";
-  if (style.includes("幽默") || style.includes("阴阳")) return "aqua";
-  if (style.includes("神人") || style.includes("疯")) return "gold";
-  if (style.includes("调情") || style.includes("撒娇") || style.includes("温柔")) return "rose";
-  if (style.includes("流氓") || style.includes("病娇") || style.includes("强势")) return "danger";
+  if (style.includes("幽默")) return "aqua";
+  if (style.includes("反驳") || style.includes("嘲讽") || style.includes("训斥")) return "gold";
+  if (style.includes("神人")) return "violet";
   return "violet";
 }
 
