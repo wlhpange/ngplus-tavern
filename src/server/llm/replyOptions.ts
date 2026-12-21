@@ -28,6 +28,14 @@ export const REPLY_OPTION_STYLES_R18 = [...REPLY_OPTION_STYLES_BASE, "R18"] as c
 export const REPLY_OPTION_PROMPT_VERSION = "reply-options-v4-2026-12-20";
 /** 回复选项的世界书预算：比聊天默认 1500 高一倍，提高世界书参与比例。 */
 export const REPLY_OPTIONS_WORLD_BOOK_BUDGET_TOKENS = 3000;
+/**
+ * 回复选项的输出额度。OpenCode Go 的 deepseek-v4.1-flash 是 reasoning 模型：
+ * 实测思考要 2073–4015 tokens（5 条 JSON 正文仅 ~216–225 tokens）。
+ * 旧值 2500 会被思考吃光导致正文为空（UI 曾显示「回复选项是空的。」），故给足 8000。
+ */
+export const REPLY_OPTIONS_MAX_OUTPUT_TOKENS = 8000;
+/** 思考型模型在 8000 额度下实测约 40s；留足余量，避免误超时。 */
+export const REPLY_OPTIONS_TIMEOUT_MS = 120_000;
 
 const CACHE_TTL_MS = 30 * 60 * 1000;
 const CACHE_MAX = 80;
@@ -559,6 +567,7 @@ export async function generateReplyOptions(
   const model = opts.model ?? modelFromDb(db);
   let options: ReplyOption[] | null = null;
   let lastError: unknown = null;
+  let lastFinishReason = "";
   let retryNote: string | undefined;
 
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -578,10 +587,30 @@ export async function generateReplyOptions(
         retryNote,
       }),
       temperature: opts.force ? 1.05 : 0.95,
-      maxOutputTokens: 2500,
-      abortSignal: AbortSignal.timeout(45_000),
+      maxOutputTokens: REPLY_OPTIONS_MAX_OUTPUT_TOKENS,
+      abortSignal: AbortSignal.timeout(REPLY_OPTIONS_TIMEOUT_MS),
+    }).catch((e) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      console.warn("[reply-options] 模型调用失败 attempt=" + (attempt + 1) + "：" + msg);
+      throw new Error("调用模型失败或超时：" + msg.slice(0, 180) + " 请点「重试」再试一次。");
     });
+    lastFinishReason = String(result.finishReason ?? "");
     try {
+      if (!result.text.trim()) {
+        console.warn(
+          "[reply-options] 模型未返回正文 attempt=" +
+            (attempt + 1) +
+            " finishReason=" +
+            lastFinishReason +
+            " usage=" +
+            JSON.stringify(result.usage),
+        );
+        throw new Error(
+          lastFinishReason === "length"
+            ? "模型把输出额度用在了思考上，正文为空（finishReason=length）"
+            : "模型返回了空内容（finishReason=" + (lastFinishReason || "unknown") + "）",
+        );
+      }
       const parsedOptions = parseReplyOptionsJson(result.text, required);
       validateReplyOptionContent(parsedOptions, r18Enabled);
       options = parsedOptions;
@@ -590,7 +619,9 @@ export async function generateReplyOptions(
       lastError = e;
       const msg = e instanceof Error ? e.message : String(e);
       if (attempt === 0) {
-        console.warn("[reply-options] 首次输出不合格，带原因重试一次：" + msg);
+        console.warn(
+          "[reply-options] 首次输出不合格，带原因重试一次：" + msg + "（finishReason=" + lastFinishReason + "）",
+        );
         retryNote =
           msg +
           " 请严格按本轮硬性规格重写：恰好 " +
@@ -599,11 +630,20 @@ export async function generateReplyOptions(
           required.map((s) => "「" + s + "」").join("、") +
           "；" +
           (r18Enabled ? "「R18」必须存在且足够露骨；" : "绝不能出现 R18/色情/性暗示内容；") +
-          "只输出 JSON。";
+          "直接给出最终 JSON，不要写分析或草稿。";
       }
     }
   }
-  if (!options) throw lastError instanceof Error ? lastError : new Error("回复选项生成失败，请重试。");
+  if (!options) {
+    const raw = lastError instanceof Error ? lastError.message : "未知错误";
+    console.warn("[reply-options] 生成失败 finishReason=" + lastFinishReason + "：" + raw);
+    const emptyReason = /输出额度|空内容|回复选项是空的|finishReason=length/.test(raw);
+    throw new Error(
+      emptyReason
+        ? "模型这次没写出回复选项（思考用掉了输出额度），已自动重试仍未成功。请点「重试」再试一次。"
+        : "回复选项生成失败：" + raw + " 请点「重试」再试一次。",
+    );
+  }
 
   optionsCache.set(cacheKey, { options, at: now });
   if (optionsCache.size > CACHE_MAX) {

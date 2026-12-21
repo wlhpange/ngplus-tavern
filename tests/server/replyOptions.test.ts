@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { eq } from "drizzle-orm";
-import { createTestDb, ScriptedModel, text } from "../llm/helpers";
+import { createTestDb, ScriptedModel, emptyLengthResponse, text } from "../llm/helpers";
 import type { Db } from "../../src/server/db";
 import { chatLog, masterAffinity, masters, saves } from "../../src/server/db/schema";
 import { createSession, ensureActiveSession, getSession } from "../../src/server/chatSessions";
@@ -10,6 +10,7 @@ import { addAffinityPoints } from "../../src/server/masters";
 import { setUserPersona } from "../../src/server/userPersona";
 import { assignBook, createBook, replaceBookEntries } from "../../src/server/worldbook";
 import {
+  REPLY_OPTIONS_MAX_OUTPUT_TOKENS,
   REPLY_OPTION_PROMPT_VERSION,
   REPLY_OPTION_STYLES_BASE,
   REPLY_OPTION_STYLES_R18,
@@ -619,6 +620,60 @@ describe("validateReplyOptionContent（v4 二次校验）", () => {
 });
 
 describe("generateReplyOptions（v4）", () => {
+  it("输出额度 8000：reasoning 模型有足够 token 写正文；默认 temp 0.95、换一批 1.05", async () => {
+    const llm = new ScriptedModel([text(OPTION_JSON)]);
+    await generateReplyOptions(db, userId, sessionId, { model: llm.model });
+    expect(REPLY_OPTIONS_MAX_OUTPUT_TOKENS).toBe(8000);
+    expect(llm.calls[0].maxOutputTokens).toBe(8000);
+    expect(llm.calls[0].temperature).toBeCloseTo(0.95, 5);
+    const forced = new ScriptedModel([text(ALT_JSON)]);
+    await generateReplyOptions(db, userId, sessionId, { model: forced.model, force: true });
+    expect(forced.calls[0].maxOutputTokens).toBe(8000);
+    expect(forced.calls[0].temperature).toBeCloseTo(1.05, 5);
+  });
+
+  it("首次 reasoning 吃光输出额度（正文空 + finishReason=length）→ 自动重试一次成功", async () => {
+    const llm = new ScriptedModel([emptyLengthResponse(), text(OPTION_JSON)]);
+    const r = await generateReplyOptions(db, userId, sessionId, { model: llm.model });
+    expect(llm.calls).toHaveLength(2);
+    expect(llm.calls[1].maxOutputTokens).toBe(8000);
+    const second = userPrompt(llm.calls[1]);
+    expect(second).toContain("上次输出不合格 · 必须重写");
+    expect(second).toContain("输出额度");
+    expect(second).toContain("finishReason=length");
+    expect(second).toContain("直接给出最终 JSON，不要写分析或草稿");
+    expect(r.options.map((o) => o.style)).toEqual([...REPLY_OPTION_STYLES_R18]);
+  });
+
+  it("连续两次 reasoning 吃光额度 → 抛出人话错误（不显示「回复选项是空的。」）且不写缓存", async () => {
+    const llm = new ScriptedModel([emptyLengthResponse(), emptyLengthResponse()]);
+    let message = "";
+    try {
+      await generateReplyOptions(db, userId, sessionId, { model: llm.model });
+      throw new Error("应当抛错");
+    } catch (e) {
+      message = e instanceof Error ? e.message : String(e);
+    }
+    expect(llm.calls).toHaveLength(2);
+    expect(message).toContain("模型这次没写出回复选项");
+    expect(message).toContain("思考用掉了输出额度");
+    expect(message).toContain("请点「重试」再试一次");
+    expect(message).not.toBe("回复选项是空的。");
+    // 失败不写缓存：换模型重新调用可成功
+    const retry = new ScriptedModel([text(OPTION_JSON)]);
+    const r = await generateReplyOptions(db, userId, sessionId, { model: retry.model });
+    expect(retry.calls).toHaveLength(1);
+    expect(r.options).toHaveLength(5);
+  });
+
+  it("首次空正文（finishReason=stop）→ 同样重试一次成功", async () => {
+    const llm = new ScriptedModel([text(""), text(OPTION_JSON)]);
+    const r = await generateReplyOptions(db, userId, sessionId, { model: llm.model });
+    expect(llm.calls).toHaveLength(2);
+    expect(userPrompt(llm.calls[1])).toContain("模型返回了空内容");
+    expect(r.options).toHaveLength(5);
+  });
+
   it("R18 开启：默认生成 5 条按顺序的选项；system/prompt 含新契约；缓存命中不再调模型", async () => {
     const llm = new ScriptedModel([text(OPTION_JSON)]);
     const r = await generateReplyOptions(db, userId, sessionId, { model: llm.model });

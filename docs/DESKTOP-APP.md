@@ -116,7 +116,7 @@
 - **回复选项服务端**：`src/server/llm/replyOptions.ts` 取本会话最近 10 条 user/master（最新会长消息放宽到 4200 字，前几条 700 / 350 截断）+ 会长角色卡 scenario/description 摘要；普通 `generateText` + JSON 文本解析（允许 json 代码围栏 / 前后说明，清洗 `A.` / `A：` 前缀、去重，少于 4 条报错）；30 分钟内存缓存（键加入角色卡 / 世界书 SHA1 指纹，见 2026122004 节），`force=true` 为「换一批」。新增 `POST /api/chat/reply-options {sessionId, force?}` → `{ok, forMessageId, options:[{style,text}]}`；最新一条不是会长回复时 400 中文错误。
 - **选项 UI 行为**：最后一条为会长回复时只显示「生成回复选项」按钮，点按钮后才拉取（加载态 / 错误 + 重试，见 2026122004 节）；两列卡片显示字母、风格彩色标签与正文（前 6 条固定 正常 / 搞怪 / 幽默 / 神人 / 调情 / 流氓，可追加 1–2 条）；点一条走普通 `/api/chat` 发送并带当前档位，右上「换一批」；发送中 / 最后一条是用户 / 任务模式时隐藏并中止旧请求；换会话按新会话档位与最新会长消息刷新，兼容宽屏。
 - **同毫秒顺序修复**：`loadHistory`、`extractChatMemories`、`replyOptions`、`darkScenes`、`records` 取消息及开场白查找统一加 SQLite `rowid` tie-break（`desc(createdAt), desc(rowid)` 等），保证同毫秒 user→master 顺序，并补同刻单测。
-- **验证与截图**：新增 `tests/server/chatReplyLength.test.ts`（14 条）与 `tests/server/replyOptions.test.ts`（10 条）；全量 **55 文件 / 599 条**通过，tsc 0 错；`scripts/qa-reply-length-options.mjs`（Playwright Electron + mock 返回 8 条 JSON、按档回复 550 / 1500 / 3500 字并分块流式）用 demo 数据副本跑 **107/107 PASS，console errors 0**（含 2026122005 新增 2 条几何断言）：默认二档、8 条 A–H 风格正确、换一批 force、三档 3500 字 / 一档 550 字 / 二档手动 1500 字且 body 档位正确、按会话独立档位切换（切到「雨夜的茶会」显示自己的二档，切回仍是一档）、改一档刷新后仍为一档、任务模式隐藏、消息数 7→13；UI 收紧 / 全手动 / 世界书加权见 2026122003 / 2026122004 节，截图 20–24。
+- **验证与截图**：新增 `tests/server/chatReplyLength.test.ts`（14 条）与 `tests/server/replyOptions.test.ts`（10 条）；全量 **55 文件 / 603 条**通过，tsc 0 错；`scripts/qa-reply-length-options.mjs`（Playwright Electron + mock 返回 8 条 JSON、按档回复 550 / 1500 / 3500 字并分块流式）用 demo 数据副本跑 **107/107 PASS，console errors 0**（含 2026122005 新增 2 条几何断言）：默认二档、8 条 A–H 风格正确、换一批 force、三档 3500 字 / 一档 550 字 / 二档手动 1500 字且 body 档位正确、按会话独立档位切换（切到「雨夜的茶会」显示自己的二档，切回仍是一档）、改一档刷新后仍为一档、任务模式隐藏、消息数 7→13；UI 收紧 / 全手动 / 世界书加权见 2026122003 / 2026122004 节，截图 20–24。
 
 
 ### 酒馆 UI 收紧（2026-12-20，2026122003）
@@ -127,7 +127,7 @@
 - **开场白不自动生成选项**（历史；自动生成行为已被下节「回复选项全手动」取代）：HomePage 曾以当前消息中是否已有 user 消息（`hasUserMessage`）判定；新会话 / 刚进酒馆只有开场白时不自动请求，只在原位置显示小按钮「生成回复选项」+ 提示「开场白不自动生成 · 点一下为它写几条回复」，点击后才 `POST /api/chat/reply-options` 返回 8 条。当时有用户消息的会话、以及从选项 / 文字发出第一轮后的会长回复仍会自动生成下一轮；现全部轮次一律手动，见下节。
 - **回复选项可收起 / 展开**：展开时「换一批」旁有「收起 ⌃」；收起后整块面板变一条约 30px 高窄条「✦ 回复选项 8 条备选 · 已收起 … 展开 ⌄」，点整条展开。收起状态保留在当前会话；切会话 / 切模式恢复展开；加载 / 失败时窄条显示「正在生成… / 生成失败」。
 - **其余能力不变**：三档按会话独立持久化、硬规则 prompt + 超限重写 + 句末 `clampReplyToMax` 收束、6–8 条 A–H 风格、同毫秒 rowid tie-break、`getChatMasterId` 修复等延续上一节。
-- **验证与截图**：全量单测 **55 文件 / 599 条**全过、tsc 0 错；`scripts/qa-reply-length-options.mjs` 扩至 **107/107 PASS，console errors 0**（demo 数据 + mock；含 2026122005 新增 2 条几何断言，全手动 / 世界书检查见下节）：胶囊高度 ≤28px、默认不展开浮层、点开 / 滑块值 = 2 / Esc 关闭、收起后高度缩小并只留窄条、展开恢复 8 条、开场白新会话 1.3s 内不自动请求且显示生成按钮、点按钮才出 8 条、开场白选项收起 / 展开、点开场白选项发送（tier=2）后会长回复落地仍回按钮态；原有三档字数与请求体、刷新 / 切会话档位、任务模式隐藏均仍在。截图 20–24 见下节。
+- **验证与截图**：全量单测 **55 文件 / 603 条**全过、tsc 0 错；`scripts/qa-reply-length-options.mjs` 扩至 **107/107 PASS，console errors 0**（demo 数据 + mock；含 2026122005 新增 2 条几何断言，全手动 / 世界书检查见下节）：胶囊高度 ≤28px、默认不展开浮层、点开 / 滑块值 = 2 / Esc 关闭、收起后高度缩小并只留窄条、展开恢复 8 条、开场白新会话 1.3s 内不自动请求且显示生成按钮、点按钮才出 8 条、开场白选项收起 / 展开、点开场白选项发送（tier=2）后会长回复落地仍回按钮态；原有三档字数与请求体、刷新 / 切会话档位、任务模式隐藏均仍在。截图 20–24 见下节。
 
 
 ### 回复选项全手动 + 世界书加权（2026-12-20，2026122004）
@@ -138,7 +138,7 @@
 - **世界书扫描加权**：`replyOptions.ts` 取当前会长挂载的世界书 `listWorldBookEntries(db, userId, session.masterId)`；扫描上下文 = 会长名 + 角色卡摘要 + 最近 10 条完整消息（比聊天默认 `scanDepth=2` 更宽）；`activateWorldBook` 预算 3000 tokens（聊天默认 1500 的两倍），激活结果展开宏后注入生成 prompt。
 - **权重规则与段落顺序**：system prompt 新增「【内容权重 · 必须遵守】」——以上文对话（尤其最新一条会长发言）为最主要依据；本轮特意提高世界书设定参与比例，明显更多运用世界书里的身份 / 关系 / 规矩 / 地点 / 信物 / 往事 / 语言习惯，约三分之一信息密度来自世界书但不得压过当前对话；冲突以上文为准，不强行编造 / 不整段照抄。用户 prompt 顺序：「【最高权重 · 最近对话（以上文为主）】」→「【高权重 · 世界书设定（本轮提高参与比例，请自然融入每条回复选项）】」→「【角色卡摘要（补充）】」。
 - **缓存指纹**：缓存键加入角色卡 / 世界书 SHA1 指纹（`userId:sessionId:最新会长消息 id:指纹`）；改世界书或会长卡后，同一最新消息也会重新生成，不再返回旧缓存；「换一批」`force=true` 照旧跳缓存；API 合约不变。
-- **验证与截图**：单元测试新增 2 条（世界书常驻 + 关键词注入 / 未命中不注入 / 权重声明与顺序；世界书修改后缓存指纹失效重新生成）→ **55 文件 / 599 条**全过、tsc 0 错；`scripts/qa-reply-length-options.mjs` 扩至 **107/107 PASS，console errors 0**（含 2026122005 新增 2 条几何断言；mock 日志新增 `worldHit` / `worldRule` / `contextFirst`，E2E 断言 demo 世界书注入成功）：初始不自动请求 + 显示按钮、点按钮出 8 条、三档 / 一档 / 手动 / 刷新 / 切会话 / 新会话开场白与开场白首轮回复后都不自动且按钮再次出现；收起展开、换一批、字数档位、任务模式等原检查保留。截图 20–24：[20-reply-controls.jpg](./screenshots/desktop/20-reply-controls.jpg)、[21-reply-length-popover.jpg](./screenshots/desktop/21-reply-length-popover.jpg)、[22-reply-options-collapsed.jpg](./screenshots/desktop/22-reply-options-collapsed.jpg)、[23-reply-greeting-button.jpg](./screenshots/desktop/23-reply-greeting-button.jpg)、[24-reply-manual-button.jpg](./screenshots/desktop/24-reply-manual-button.jpg)（新增）。
+- **验证与截图**：单元测试新增 2 条（世界书常驻 + 关键词注入 / 未命中不注入 / 权重声明与顺序；世界书修改后缓存指纹失效重新生成）→ **55 文件 / 603 条**全过、tsc 0 错；`scripts/qa-reply-length-options.mjs` 扩至 **107/107 PASS，console errors 0**（含 2026122005 新增 2 条几何断言；mock 日志新增 `worldHit` / `worldRule` / `contextFirst`，E2E 断言 demo 世界书注入成功）：初始不自动请求 + 显示按钮、点按钮出 8 条、三档 / 一档 / 手动 / 刷新 / 切会话 / 新会话开场白与开场白首轮回复后都不自动且按钮再次出现；收起展开、换一批、字数档位、任务模式等原检查保留。截图 20–24：[20-reply-controls.jpg](./screenshots/desktop/20-reply-controls.jpg)、[21-reply-length-popover.jpg](./screenshots/desktop/21-reply-length-popover.jpg)、[22-reply-options-collapsed.jpg](./screenshots/desktop/22-reply-options-collapsed.jpg)、[23-reply-greeting-button.jpg](./screenshots/desktop/23-reply-greeting-button.jpg)、[24-reply-manual-button.jpg](./screenshots/desktop/24-reply-manual-button.jpg)（新增）。
 
 
 ### 回复选项展开态完整显示（2026-12-20，2026122005）
@@ -157,8 +157,14 @@
 - **R18 必含 / 内容校验 / 重试 / 关闭防泄漏**：R18 开启时第 5 条必须显式标 R18、足够露骨，同时命中露骨性行为动词 + 直白身体词 / 性俚语；解析器禁止 R18 位置补位；内容校验不合格自动带原因重试一次（关闭态含性俚语同样判不合格重试），再失败抛错且不写缓存；默认解析按 R18 关闭安全口径（4 条）。R18 关闭时 prompt 不携带开启专属词库 / 示例，并明确禁绝色情 / 性暗示 / 性俚语。
 - **去鱼八股 / 去 AI 腔**：六类鱼八股（单字硬切 / 认错官腔 / 议论总结癖 / 穿帮自述 / 复读固定短语 / 固定句式）+ 万能接话与统一开头禁用 + 批内差异配额（反问 ≤2、问号收尾 ≤2、括号动作 ≤2 只给神人 / 正常、同梗 ≤2、破折号 ≤1）+ 言情 AI 腔 / 日式轻小说腔禁词 + 元话语收窄；去鱼八股 ≠ 硬加语气词。
 - **上下文 / 缓存指纹 / 换一批**：保留最近 10 条对话（最高权重）与世界书高权重（3000 tokens、最近 10 条 + 卡 + 会长名、递归激活、宏展开；冲突以上文为准）；新增角色卡性格 / 说话方式摘要（≤1600）、冒险者设定（玩家本人）、当前关系阶段；缓存指纹含提示词版本、`r18Enabled`、卡、世界书、玩家设定、关系阶段；换一批带上一批避免重复，`force` 跳缓存；API 合约不变。
-- **验证 / 抽检 / 截图**：真实模型抽检（OpenCode Go deepseek-v4.1-flash，DB 副本）：v4 R18 开一次通过 5 条；R18 关首次空响应被自动重试接住、第二次 4 条无色情。`scripts/qa-reply-length-options.mjs` 扩至 **107/107 PASS，console errors 0**；单元测试 **55 文件 / 599 条**全过，tsc 0 错。截图 20–25：20–24 覆盖为 5 条 A–E（R18 跨两列）、新增 [25-reply-options-r18-off.jpg](./screenshots/desktop/25-reply-options-r18-off.jpg) 为 R18 关闭 4 条 A–D；截图总数 27 张。详见 [REPLY-OPTIONS-PROMPT.md](./REPLY-OPTIONS-PROMPT.md)。
+- **验证 / 抽检 / 截图**：真实模型抽检（OpenCode Go deepseek-v4.1-flash，DB 副本）：v4 R18 开一次通过 5 条；R18 关首次空响应被自动重试接住、第二次 4 条无色情。`scripts/qa-reply-length-options.mjs` 扩至 **107/107 PASS，console errors 0**；单元测试 **55 文件 / 603 条**全过，tsc 0 错。截图 20–25：20–24 覆盖为 5 条 A–E（R18 跨两列）、新增 [25-reply-options-r18-off.jpg](./screenshots/desktop/25-reply-options-r18-off.jpg) 为 R18 关闭 4 条 A–D；截图总数 27 张。详见 [REPLY-OPTIONS-PROMPT.md](./REPLY-OPTIONS-PROMPT.md)。
 
+
+### 回复选项空响应修复（2026-12-21，2026122101）
+
+- **问题 / 根因**：点「生成回复选项」出现「回复选项是空的。」；日志显示首次自动重试一次、两次模型均返回空正文。复现确认 OpenCode Go 的 deepseek-v4.1-flash 是 reasoning 模型：`maxOutputTokens: 2500` 会被思考吃光（实测 reasoningTokens 2073–4015、正文仅 216–225 tokens），思考稍长正文就是空串。不是内容过滤、不是手动按钮/缓存问题。
+- **修复**：`REPLY_OPTIONS_MAX_OUTPUT_TOKENS = 8000`、`REPLY_OPTIONS_TIMEOUT_MS = 120_000`；空正文记录 `finishReason` / `usage`，`finishReason=length` 时带原因重试并在重试提示追加「直接给出最终 JSON，不要写分析或草稿」；两次都失败时给「模型这次没写出回复选项（思考用掉了输出额度），已自动重试仍未成功。请点「重试」再试一次。」；其它校验失败统一加「回复选项生成失败：…请点「重试」再试一次。」；模型调用异常/超时也转友好提示。成功缓存/手动生成/换一批等逻辑不变。
+- **验证**：新增 4 条单测（8000 额度与温度记录、length 空正文重试、连续两次 length 空→友好错误且不写缓存、stop 空正文重试）→ **55 文件 / 603 条**全过、tsc 0 错；真实模型复测 Kiera 开场白 R18 开一次成功（34.5s，5 条，含合法 R18）；E2E **107/107 PASS，console errors 0**；构建/安装 **2.0.0 (2026122101)**，签名校验通过。详见 [REPLY-OPTIONS-PROMPT.md](./REPLY-OPTIONS-PROMPT.md) §6。
 
 ## 设计系统 · 夜航会馆
 
@@ -179,7 +185,7 @@ scripts/build-electron.sh --install
 - 产物：`dist/二周目协会.app`；安装到 `/Applications/二周目协会.app`（会替换旧版）。
 - `--install` 成功后会移除 `dist/二周目协会.app` 同名副本——否则 Finder/Spotlight 会搜到两个同名 app（且 dist 副本可能带旧 Electron 图标缩略图）。需要保留分发产物时，不带 `--install` 构建。
 - `--install` 会先检查安装版是否正在运行：运行中会中止并提示先 ⌘Q；确认退出后用临时目录 ditto 再替换，不会在运行中删掉 app。
-- 本次最终构建标签：`2026122006` —— `/Applications/二周目协会.app` 即此版本（**2.0.0 (2026122006)**，2026-12-21 回复选项提示词 v4：5 条 + R18 开关 + 神人/幽默/反驳 + 去鱼八股）；`2026122005` 为回复选项展开态完整显示（修复 G/H 被裁切），`2026122004` 回复选项全手动 + 世界书加权，`2026122003` 酒馆 UI 收紧（字数小胶囊 / 可收起选项 / 开场白手动按钮），`2026122002` 回复字数三档 + AI 风月式回复选项，`2026122001` 暗面图库 / 删卡 / 移除消息级配图，`2026121902` 代理修复，`2026121901` Venice 增补。
+- 本次最终构建标签：`2026122101` —— `/Applications/二周目协会.app` 即此版本（**2.0.0 (2026122101)**，2026-12-21 回复选项空响应修复：reasoning 输出额度 2500→8000、120s 超时、finishReason 日志与友好错误）；`2026122006` 为回复选项提示词 v4（5 条 + R18 开关 + 神人/幽默/反驳 + 去鱼八股）；`2026122005` 为回复选项展开态完整显示（修复 G/H 被裁切），`2026122004` 回复选项全手动 + 世界书加权，`2026122003` 酒馆 UI 收紧（字数小胶囊 / 可收起选项 / 开场白手动按钮），`2026122002` 回复字数三档 + AI 风月式回复选项，`2026122001` 暗面图库 / 删卡 / 移除消息级配图，`2026121902` 代理修复，`2026121901` Venice 增补。
 - 脚本会生成干净的 `Backend/seed-data/ngplus.db`，不触碰用户真实数据。
 - **后端出站代理**：`electron/proxy.cjs` + `startBackend()` 会依次取 `NGPLUS_PROXY` → 已有 HTTP(S)_PROXY → macOS `scutil --proxy`，注入 `NODE_USE_ENV_PROXY=1`、HTTP(S)_PROXY、`NO_PROXY=localhost,127.0.0.1,::1`；并在 backend.log 记 `outbound proxy: system 127.0.0.1:7897`。`electron/proxy.cjs` 已加入 build 复制清单（main/preload/loading/proxy）。
 - 干净克隆无需先手动下载 Electron：脚本检测到 `node_modules/electron/dist/Electron.app` 缺失时会执行 `node node_modules/electron/install.js`。
@@ -200,7 +206,7 @@ scripts/build-electron.sh --install
 
 ## 验证与手感
 
-最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026122006)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：55 个文件 / 599 条通过；`pnpm exec tsc --noEmit`：0 错。
+最终产物：`/Applications/二周目协会.app`，版本 `2.0.0 (2026122101)`，535 MB，ad-hoc 签名校验通过。后端单测 `pnpm test`：55 个文件 / 603 条通过；`pnpm exec tsc --noEmit`：0 错。
 
 > 2026-12-17 晚另做了一轮 bug 巡检：3 份只读静态审查 + 安装版动态回归，修复了运行时缓存自包含、Electron 自动下载、退出等待/后端自动恢复、Home 流式与加载竞态、导出上限、记忆/世界书/委托竞态等。详见 [BUG-TEST.md](./BUG-TEST.md)。
 

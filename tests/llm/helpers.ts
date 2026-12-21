@@ -39,15 +39,24 @@ export interface RecordedCall {
   systemParam: string;
   /** 除 system 外的全部消息（历史 + 回注 + 用户新消息） */
   messages: RecordedMessage[];
+  /** 本次 generateText 的 maxOutputTokens 参数（回复选项额度回归用） */
+  maxOutputTokens?: number;
+  /** 本次 generateText 的 temperature 参数 */
+  temperature?: number;
+}
+
+export interface ScriptTextMeta {
+  finishReason?: LanguageModelV4GenerateResult["finishReason"];
+  usage?: LanguageModelV4GenerateResult["usage"];
 }
 
 export type ScriptEntry =
-  | { kind: "text"; content: string }
+  | { kind: "text"; content: string; meta?: ScriptTextMeta }
   | { kind: "tool-call"; id: string; name: string; args: Record<string, unknown> };
 
-/** 脚本项：纯文本回复 */
-export function text(content: string): ScriptEntry {
-  return { kind: "text", content };
+/** 脚本项：纯文本回复（可带 finishReason/usage 覆盖，默认 stop + 小 usage） */
+export function text(content: string, meta?: ScriptTextMeta): ScriptEntry {
+  return { kind: "text", content, meta };
 }
 
 /** 脚本项：发起一次工具调用 */
@@ -69,12 +78,26 @@ const MOCK_USAGE: LanguageModelV4GenerateResult["usage"] = {
   outputTokens: { total: 1, text: 1, reasoning: undefined },
 };
 
+/**
+ * 模拟 reasoning 模型把输出额度花在思考上：正文为空、finishReason=length。
+ * 对应 2026-12-21 线上出现的「回复选项是空的。」（2500 额度被 reasoning 吃光）。
+ */
+export function emptyLengthResponse(): ScriptEntry {
+  return text("", {
+    finishReason: { unified: "length", raw: undefined },
+    usage: {
+      ...MOCK_USAGE,
+      outputTokens: { total: 2500, text: 0, reasoning: 2500 },
+    },
+  });
+}
+
 function entryToResult(entry: ScriptEntry): LanguageModelV4GenerateResult {
   if (entry.kind === "text") {
     return {
       content: [{ type: "text", text: entry.content }],
-      finishReason: { unified: "stop", raw: undefined },
-      usage: MOCK_USAGE,
+      finishReason: entry.meta?.finishReason ?? { unified: "stop", raw: undefined },
+      usage: entry.meta?.usage ?? MOCK_USAGE,
       warnings: [],
     };
   }
@@ -148,6 +171,8 @@ export class ScriptedModel {
           messages: options.prompt
             .filter((m) => m.role !== "system")
             .map(normalizeMessage),
+          maxOutputTokens: options.maxOutputTokens,
+          temperature: options.temperature,
         };
         self.calls.push(recorded);
         const next = self.queue.shift();
