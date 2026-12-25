@@ -188,6 +188,26 @@ export const chatSessions = sqliteTable("chat_sessions", {
 });
 
 /**
+ * P2-5 多角色群聊参与者（仅群聊会话有行）：
+ * session_id + master_id 唯一；position 决定确定性轮转顺序（host 恒为 0）。
+ * chat_sessions.master_id = host；单聊不写本表。
+ */
+export const chatGroupParticipants = sqliteTable(
+  "chat_group_participants",
+  {
+    sessionId: text("session_id").notNull(),
+    userId: text("user_id").notNull(),
+    masterId: text("master_id").notNull(),
+    position: integer("position").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.sessionId, t.masterId] }),
+    userSessionIdx: index("idx_chat_group_participants_user_session").on(t.userId, t.sessionId),
+  }),
+);
+
+/**
  * P11 亲密度（每会长一份）：只由任务页的送礼推进。
  * 与聊天（酒馆）模式解耦；换会长不清零，切回旧会长恢复原值。
  */
@@ -375,13 +395,15 @@ export const chatSessionVariables = sqliteTable(
   {
     sessionId: text("session_id").notNull(),
     userId: text("user_id").notNull(),
+    /** P2-5 群聊发言者作用域；单聊恒为 ""（默认，schema 与旧数据一致） */
+    scopeMasterId: text("scope_master_id").notNull().default(""),
     fieldKey: text("field_key").notNull(),
     value: text("value").notNull().default(""),
     source: text("source").notNull().default("snapshot"),
     updatedAt: integer("updated_at").notNull(),
   },
   (t) => ({
-    pk: primaryKey({ columns: [t.sessionId, t.fieldKey] }),
+    pk: primaryKey({ columns: [t.sessionId, t.scopeMasterId, t.fieldKey] }),
     userSessionIdx: index("idx_chat_session_variables_user_session").on(t.userId, t.sessionId),
   }),
 );

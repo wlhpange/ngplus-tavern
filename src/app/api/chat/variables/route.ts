@@ -30,6 +30,34 @@ function bad(error: string, status = 400) {
   return NextResponse.json({ error }, { status });
 }
 
+interface VariableScopeSession {
+  masterId: string;
+  isGroup: boolean;
+  participants: { masterId: string }[];
+}
+
+/**
+ * P2-5 变量 scope 解析：
+ * - 群聊：speakerId 必须是 participants；未传默认 host（session.masterId）scope；
+ * - 单聊：scope 恒为 ""；若传 speakerId 必须是 host（session.masterId）。
+ */
+function resolveScope(
+  session: VariableScopeSession,
+  speakerInput: string,
+): { ok: true; scopeMasterId: string; speakerId: string } | { ok: false; error: string } {
+  if (session.isGroup) {
+    const speaker = speakerInput || session.masterId;
+    if (!session.participants.some((p) => p.masterId === speaker)) {
+      return { ok: false, error: "未知发言人" };
+    }
+    return { ok: true, scopeMasterId: speaker, speakerId: speaker };
+  }
+  if (speakerInput && speakerInput !== session.masterId) {
+    return { ok: false, error: "未知发言人" };
+  }
+  return { ok: true, scopeMasterId: "", speakerId: session.masterId };
+}
+
 export async function GET(req: NextRequest) {
   const { db, userId } = bootstrap();
   const rawSessionId = req.nextUrl.searchParams.get("sessionId");
@@ -40,8 +68,17 @@ export async function GET(req: NextRequest) {
   const session = getSession(db, userId, sessionId);
   if (!session) return bad("会话不存在或不属于当前用户", 404);
 
+  const rawSpeaker = (req.nextUrl.searchParams.get("speakerId") ?? "").trim();
+  const scope = resolveScope(session, rawSpeaker);
+  if (!scope.ok) return bad(scope.error);
+
   try {
-    const state = getOrMigrateSessionVariables(db, userId, sessionId);
+    const state = session.isGroup
+      ? getOrMigrateSessionVariables(db, userId, sessionId, {
+          scopeMasterId: scope.scopeMasterId,
+          masterId: scope.scopeMasterId,
+        })
+      : getOrMigrateSessionVariables(db, userId, sessionId);
     return NextResponse.json({
       ok: true,
       sessionId,
@@ -49,6 +86,8 @@ export async function GET(req: NextRequest) {
       fields: presentFields(state.fields),
       values: state.values,
       sources: state.sources,
+      speakerId: scope.speakerId,
+      scopeMasterId: scope.scopeMasterId,
     });
   } catch (e) {
     console.error("[chat/variables] GET 失败：", e instanceof Error ? e.message : e);
@@ -94,8 +133,13 @@ export async function POST(req: NextRequest) {
   const session = getSession(db, userId, sessionId);
   if (!session) return bad("会话不存在或不属于当前用户", 404);
 
+  const rawSpeaker = typeof body.speakerId === "string" ? body.speakerId.trim() : "";
+  const scope = resolveScope(session, rawSpeaker);
+  if (!scope.ok) return bad(scope.error);
+
   const result = applyUserVariablePatch(db, userId, sessionId, {
     expectedRevision,
+    ...(session.isGroup ? { scopeMasterId: scope.scopeMasterId } : {}),
     ...(body.action === "resetAll" ? { action: "resetAll" as const } : {}),
     ...(body.patches !== undefined ? { patches: body.patches } : {}),
   });
@@ -108,6 +152,8 @@ export async function POST(req: NextRequest) {
       fields: presentFields(result.state.fields),
       values: result.state.values,
       sources: result.state.sources,
+      speakerId: scope.speakerId,
+      scopeMasterId: scope.scopeMasterId,
     });
   }
   if (result.code === "conflict") {

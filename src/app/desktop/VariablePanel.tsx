@@ -12,10 +12,16 @@ export default function VariablePanel({
   sessionId,
   open,
   onClose,
+  participants,
+  initialSpeakerId = null,
 }: {
   sessionId: string | null;
   open: boolean;
   onClose: () => void;
+  /** P2-5 群聊参与者；传入且非空时按 speaker 隔离变量 scope。 */
+  participants?: VariableSpeaker[];
+  /** 打开时默认选中的群聊角色（非法时回退 host）。 */
+  initialSpeakerId?: string | null;
 }) {
   const [data, setData] = useState<VariablesPayload | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -25,20 +31,46 @@ export default function VariablePanel({
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const requestSeq = useRef(0);
+  const [speakerPick, setSpeakerPick] = useState<{
+    sessionId: string | null;
+    masterId: string;
+  } | null>(null);
+
+  // P2-5：群聊里每位角色一份独立变量 scope。不传 participants 时保持单聊旧行为
+  // （请求里完全不带 speakerId）。
+  const groupParticipants = participants && participants.length > 0 ? participants : null;
+  const groupMode = groupParticipants !== null;
+  const hostSpeakerId =
+    groupParticipants?.find((p) => p.isHost)?.masterId ?? groupParticipants?.[0]?.masterId ?? null;
+  const chosenSpeakerId =
+    speakerPick && speakerPick.sessionId === sessionId &&
+    groupParticipants?.some((p) => p.masterId === speakerPick.masterId)
+      ? speakerPick.masterId
+      : null;
+  const initialSpeaker =
+    initialSpeakerId && groupParticipants?.some((p) => p.masterId === initialSpeakerId)
+      ? initialSpeakerId
+      : null;
+  const scopeSpeakerId = groupMode ? chosenSpeakerId ?? initialSpeaker ?? hostSpeakerId : null;
+  const scopeName = groupParticipants?.find((p) => p.masterId === scopeSpeakerId)?.name ?? null;
+  const scopeKey = (sessionId ?? "") + "\u0000" + (scopeSpeakerId ?? "");
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
 
   const load = useCallback(async () => {
     if (!sessionId) return;
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
+    const requestedScope = scopeKey;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(
-        `/api/chat/variables?sessionId=${encodeURIComponent(sessionId)}`,
-        { cache: "no-store" },
-      );
+      const params = new URLSearchParams({ sessionId });
+      if (scopeSpeakerId) params.set("speakerId", scopeSpeakerId);
+      const res = await fetch(`/api/chat/variables?${params.toString()}`, { cache: "no-store" });
       const body = (await res.json().catch(() => null)) as ApiBody | null;
       if (seq !== requestSeq.current) return;
+      if (scopeRef.current !== requestedScope) return;
       if (!res.ok || !body || body.ok !== true) {
         setError(body?.error || "读取会话变量失败，请稍后重试。");
         setData(null);
@@ -53,7 +85,7 @@ export default function VariablePanel({
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, scopeSpeakerId, scopeKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -74,7 +106,7 @@ export default function VariablePanel({
     return () => {
       requestSeq.current += 1;
     };
-  }, [open, sessionId, load]);
+  }, [open, sessionId, scopeSpeakerId, load]);
 
   function applyPayload(body: ApiBody) {
     setData((prev) => {
@@ -92,6 +124,7 @@ export default function VariablePanel({
 
   async function handleSave() {
     if (!sessionId || !data || saving || resetting) return;
+    const requestedScope = scopeRef.current;
     const patches = data.fields
       .filter((f) => (drafts[f.key] ?? "") !== (data.values[f.key] ?? ""))
       .map((f) => ({ key: f.key, value: drafts[f.key] ?? "" }));
@@ -110,9 +143,11 @@ export default function VariablePanel({
           sessionId,
           expectedRevision: data.revision,
           patches,
+          ...(scopeSpeakerId ? { speakerId: scopeSpeakerId } : {}),
         }),
       });
       const body = (await res.json().catch(() => null)) as ApiBody | null;
+      if (scopeRef.current !== requestedScope) return;
       if (res.status === 409) {
         await load();
         setError(body?.error || "变量已被更新，请刷新后重试");
@@ -134,6 +169,7 @@ export default function VariablePanel({
 
   async function handleResetAll() {
     if (!sessionId || !data || saving || resetting) return;
+    const requestedScope = scopeRef.current;
     setResetting(true);
     setError(null);
     setNotice(null);
@@ -145,9 +181,11 @@ export default function VariablePanel({
           sessionId,
           expectedRevision: data.revision,
           action: "resetAll",
+          ...(scopeSpeakerId ? { speakerId: scopeSpeakerId } : {}),
         }),
       });
       const body = (await res.json().catch(() => null)) as ApiBody | null;
+      if (scopeRef.current !== requestedScope) return;
       if (res.status === 409) {
         await load();
         setError(body?.error || "变量已被更新，请刷新后重试");
@@ -159,7 +197,7 @@ export default function VariablePanel({
         return;
       }
       applyPayload(body);
-      setNotice("已重置全部变量。");
+      setNotice(groupMode ? "已重置该角色在此会话的变量。" : "已重置全部变量。");
     } catch {
       setError("重置失败，请检查网络后重试。");
     } finally {
@@ -193,7 +231,7 @@ export default function VariablePanel({
             disabled={!data || busy}
             loading={resetting}
           >
-            重置全部
+            {groupMode ? "重置此角色" : "重置全部"}
           </Btn>
           <span style={{ flex: 1 }} />
           <Btn tone="quiet" size="sm" onClick={onClose}>
@@ -220,6 +258,40 @@ export default function VariablePanel({
         {notice ? (
           <div role="status" style={{ color: "var(--n-aqua, #7dd3c7)", fontSize: 13 }}>
             {notice}
+          </div>
+        ) : null}
+
+        {groupMode && groupParticipants ? (
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 6,
+              padding: 10,
+              border: "1px solid rgba(123,217,208,0.2)",
+              borderRadius: 8,
+              background: "rgba(123,217,208,0.045)",
+            }}
+          >
+            <label htmlFor="variable-speaker" style={{ fontWeight: 600, fontSize: 13 }}>
+              正在编辑的角色（群聊）
+            </label>
+            <select
+              id="variable-speaker"
+              className="ngd-select"
+              value={scopeSpeakerId ?? ""}
+              disabled={loading || busy}
+              onChange={(e) => setSpeakerPick({ sessionId, masterId: e.target.value })}
+            >
+              {groupParticipants.map((p) => (
+                <option key={p.masterId} value={p.masterId}>
+                  {p.name}{p.isHost ? "（主持）" : ""}
+                </option>
+              ))}
+            </select>
+            <p style={{ margin: 0, fontSize: 12, opacity: 0.72, lineHeight: 1.6 }}>
+              正在编辑：{scopeName ?? "—"}（仅此角色的会话变量）。群聊里每位角色的会话变量互相独立，切换角色会重新载入其变量。
+            </p>
           </div>
         ) : null}
 
@@ -257,7 +329,9 @@ export default function VariablePanel({
           ) : (
             <>
               <p style={{ margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.6 }}>
-                变量按会话保存，只影响当前对话。修改后点「保存改动」；重置会清空本会话的全部变量。
+                {groupMode
+                  ? "群聊变量按角色隔离：只影响上面所选角色在本会话的变量。修改后点「保存改动」；重置会清空该角色的变量。"
+                  : "变量按会话保存，只影响当前对话。修改后点「保存改动」；重置会清空本会话的全部变量。"}
               </p>
               {data.fields.map((field) => {
                 const valueSource = data.sources[field.key] ?? "default";
@@ -339,6 +413,13 @@ export default function VariablePanel({
   );
 }
 
+export interface VariableSpeaker {
+  masterId: string;
+  name: string;
+  position?: number;
+  isHost?: boolean;
+}
+
 interface VariableFieldView {
   key: string;
   label: string;
@@ -355,6 +436,8 @@ interface VariablesPayload {
   fields: VariableFieldView[];
   values: Record<string, string>;
   sources: Record<string, string>;
+  speakerId?: string;
+  scopeMasterId?: string;
 }
 
 interface ApiBody {
@@ -365,4 +448,6 @@ interface ApiBody {
   fields?: VariableFieldView[];
   values?: Record<string, string>;
   sources?: Record<string, string>;
+  speakerId?: string;
+  scopeMasterId?: string;
 }

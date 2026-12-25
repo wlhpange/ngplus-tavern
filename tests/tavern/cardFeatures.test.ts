@@ -124,6 +124,16 @@ const DOULUO_LIKE = {
           priority: 0,
           extensions: { group: "", sticky: 0, cooldown: 0, delay: 0, depth: 4, role: "system" },
         },
+        {
+          name: "动态条目",
+          keys: ["动态"],
+          content: "这里是动态世界书正文。",
+          enabled: true,
+          constant: true,
+          probability: 70,
+          selectiveLogic: 1,
+          extensions: { group: "主线", sticky: 1, cooldown: 0, delay: 0, depth: 4, role: "system" },
+        },
       ],
     },
   },
@@ -142,7 +152,7 @@ describe("analyzeCardSupport", () => {
     }
 
     const cyclic: Record<string, unknown> = { data: { name: "环", description: "普通文本" } };
-    (cyclic.data as Record<string, unknown>).self = cyclic;
+    (cyclic.data as Record<string, unknown>).description = cyclic;
     expect(() => analyzeCardSupport(cyclic)).not.toThrow();
     expect(analyzeCardSupport(cyclic).findings).toEqual([]);
   });
@@ -177,32 +187,35 @@ describe("analyzeCardSupport", () => {
     expect(found["worldbook-dynamic"]).toBeUndefined();
     expect(found["js-extensions"]).toMatchObject({ severity: "unsupported", count: 3 });
     expect(found["js-extensions"].label).toBe("酒馆助手 / MVU 等脚本扩展");
+    expect(found["js-extensions"].detail).toContain("显式");
+    expect(found["js-extensions"].detail).toContain("API");
     expect(found["active-html"]).toMatchObject({ severity: "unsupported", count: 2 });
-    expect(found["inline-css"]).toMatchObject({ severity: "partial", count: 10 });
-    expect(found["unknown-macros"]).toMatchObject({ severity: "partial", count: 4 });
+    expect(found["active-html"].label).toContain("on*");
+    expect(found["inline-css"]).toMatchObject({ severity: "partial", count: 8 });
+    expect(found["inline-css"].detail).toContain("过滤");
+    expect(found["unknown-macros"]).toMatchObject({ severity: "partial", count: 1 });
     expect(found["book-config-declared"]).toMatchObject({ severity: "partial", count: 1 });
     expect(found["ejs-template"]).toMatchObject({ severity: "unsupported", count: 1 });
     expect(found["unmapped-card-fields"]).toMatchObject({
       severity: "partial",
-      count: 3,
+      count: 2,
       label: "未参与提示词/渲染的 CC 字段",
       detail:
-        "这些字段已随原始卡/书级元数据原样存档，但不会进入提示词或界面渲染（如昵称/素材/群聊专用开场白）",
+        "这些字段已随原始卡/书级元数据原样存档，但不会进入提示词或界面渲染（如昵称、素材与未识别的自定义顶层字段）",
     });
-    expect(found["unmapped-card-fields"].examples).toEqual([
-      "nickname",
-      "assets",
-      "group_only_greetings",
-    ]);
+    expect(found["unmapped-card-fields"].examples).toEqual(["nickname", "assets"]);
 
     expect(report.supported).toEqual([
       "HTML 状态栏（安全渲染）",
+      "自定义会话变量（自动注册）",
+      "作用域自定义 CSS（class / style 安全子集）",
       "mes_example 样例注入",
       "depth_prompt 深度指令",
       "动态世界书（probability / 分组 / sticky / cooldown / delay）",
       "正则脚本（声明式子集）",
       "酒馆常用宏（random / pick / roll / time 等）",
       "备选开场白",
+      "群聊专用开场白",
     ]);
 
     // examples：最多 3 条、每条 ≤40 字、无换行。
@@ -213,25 +226,23 @@ describe("analyzeCardSupport", () => {
         expect(example).not.toContain("\n");
       }
     }
-    expect(found["unknown-macros"].examples).toHaveLength(3);
+    expect(found["unknown-macros"].examples).toHaveLength(1);
     expect(found["unknown-macros"].examples?.[0].endsWith("…")).toBe(true);
     const unknownExamples = found["unknown-macros"].examples?.join(" ") ?? "";
-    expect(unknownExamples).toContain("foo");
-    expect(unknownExamples).toContain("reputation");
+    expect(unknownExamples).toContain("a_really_long");
+    expect(unknownExamples).not.toContain("foo");
+    expect(unknownExamples).not.toContain("reputation");
     expect(unknownExamples).not.toContain("random");
     expect(unknownExamples).not.toContain("roll");
     expect(found["inline-css"].examples?.join(" ")).toContain("position: fixed");
   });
 
-  it("keeps Douluo top-level book config as declaration and class CSS as partial findings", () => {
+  it("keeps Douluo top-level book config as declaration but now supports class CSS", () => {
     const report = analyzeCardSupport(DOULUO_LIKE);
-    expect(report.findings.map((finding) => finding.id)).toEqual([
-      "inline-css",
-      "book-config-declared",
-    ]);
+    expect(report.findings.map((finding) => finding.id)).toEqual(["book-config-declared"]);
 
     const found = byId(report);
-    expect(found["inline-css"]).toMatchObject({ severity: "partial", count: 1 });
+    expect(found["inline-css"]).toBeUndefined();
     expect(found["book-config-declared"]).toMatchObject({
       severity: "partial",
       count: 3,
@@ -246,13 +257,14 @@ describe("analyzeCardSupport", () => {
     expect(report.supported).toEqual([
       "HTML 状态栏（安全渲染）",
       "状态占位符（6 个）",
+      "作用域自定义 CSS（class / style 安全子集）",
       "mes_example 样例注入",
       "depth_prompt 深度指令",
+      "动态世界书（probability / 分组 / sticky / cooldown / delay）",
       "备选开场白",
       "system_prompt {{original}}",
     ]);
     expect(report.supported).not.toContain("世界书书级配置");
-    expect(report.supported).not.toContain("动态世界书（probability / 分组 / sticky / cooldown / delay）");
     expect(report.supported).not.toContain("正则脚本（声明式子集）");
   });
 
@@ -335,16 +347,11 @@ describe("analyzeCardSupport", () => {
       data: {
         name: "常用宏卡",
         description:
-          "{{random::a,b}} {{pick:a,b}} {{roll:1d6}} {{time}} {{date}} {{weekday}} {{newline}} {{RANDOM::x,y}} {{foo}}",
+          "{{random::a,b}} {{pick:a,b}} {{roll:1d6}} {{time}} {{date}} {{weekday}} {{newline}} {{RANDOM::x,y}}",
       },
     });
+    expect(report.findings).toEqual([]);
     expect(report.supported).toEqual(["酒馆常用宏（random / pick / roll / time 等）"]);
-    expect(report.findings.map((finding) => finding.id)).toEqual(["unknown-macros"]);
-    expect(report.findings[0]).toMatchObject({
-      severity: "partial",
-      count: 1,
-      examples: ["{{foo}}"],
-    });
   });
 
   it("does not flag valid whitelisted inline styles", () => {
@@ -357,5 +364,227 @@ describe("analyzeCardSupport", () => {
       },
     });
     expect(report.findings).toEqual([]);
+    expect(report.supported).toEqual(["作用域自定义 CSS（class / style 安全子集）"]);
+  });
+
+  it("treats valid custom placeholders as auto-registered session variables", () => {
+    const report = analyzeCardSupport({
+      spec: "chara_card_v2",
+      data: {
+        name: "自定义变量卡",
+        description:
+          "{{my_field}} {{affection}} {{ my_field }} {{affection}} {{CHAR_LEVEL}} {{char}} {{user}}",
+        first_mes: "你好，{{user}}。",
+      },
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.supported).toEqual(["自定义会话变量（自动注册）"]);
+  });
+
+  it("does not count builtin placeholders, ST macros, or reserved words as custom variables", () => {
+    const report = analyzeCardSupport({
+      data: {
+        name: "保留字卡",
+        description:
+          "{{char}} {{user}} {{original}} {{char_loc}} {{char_status}} {{system_status}} " +
+          "{{user_traits}} {{user_inventory}} {{other_characters_status}} " +
+          "{{random}} {{pick}} {{roll}} {{time}} {{date}} {{weekday}} {{newline}}",
+      },
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.supported).toEqual([
+      "状态占位符（6 个）",
+      "酒馆常用宏（random / pick / roll / time 等）",
+    ]);
+    expect(report.supported).not.toContain("自定义会话变量（自动注册）");
+  });
+
+  it("keeps invalid or argumented unknown macros in unknown-macros", () => {
+    const tooLong = "a".repeat(33);
+    const report = analyzeCardSupport({
+      data: {
+        name: "非法变量卡",
+        description: "{{1bad}} {{foo-bar}} {{foo:bar}} {{a b}} {{" + tooLong + "}}",
+      },
+    });
+    expect(report.findings.map((finding) => finding.id)).toEqual(["unknown-macros"]);
+    expect(report.findings[0]).toMatchObject({ severity: "partial", count: 5 });
+    expect(report.findings[0].examples).toHaveLength(3);
+    expect(report.findings[0].examples).toContain("{{1bad}}");
+    expect(report.findings[0].examples).toContain("{{foo-bar}}");
+    expect(report.supported).toEqual([]);
+
+    const mixed = analyzeCardSupport({
+      data: { name: "混合", description: "{{my_field}} {{bad-key}}" },
+    });
+    expect(mixed.findings.map((finding) => finding.id)).toEqual(["unknown-macros"]);
+    expect(mixed.findings[0].count).toBe(1);
+    expect(mixed.supported).toEqual(["自定义会话变量（自动注册）"]);
+  });
+
+  const scriptContainers: Array<[string, unknown]> = [
+    ["TavernHelper_characterScripts", ["console.log('MVU')"]],
+    ["TavernHelper_globalScripts", ["globalScript()"]],
+    ["tavern_helper_scripts", ["helper()"]],
+    ["character_scripts", ["characterScript()"]],
+    ["scripts", ["script()"]],
+    ["tavern_helper", { scripts: ["helperScript()"] }],
+  ];
+  it.each(scriptContainers)(
+    "supports declared script container %s via the isolated runner",
+    (key, value) => {
+      const report = analyzeCardSupport({
+        data: { name: "脚本卡", extensions: { [key]: value } },
+      });
+      expect(report.findings).toEqual([]);
+      expect(report.supported).toEqual(["隔离脚本沙箱（需显式启用，受限协议）"]);
+    },
+  );
+
+  it("accepts string and content/script/code script items", () => {
+    const report = analyzeCardSupport({
+      data: {
+        name: "脚本对象卡",
+        extensions: {
+          TavernHelper_characterScripts: [{ content: "MVU.set()" }],
+          TavernHelper_globalScripts: [{ script: "global()" }],
+          tavern_helper_scripts: [{ code: "helper()" }],
+        },
+      },
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.supported).toEqual(["隔离脚本沙箱（需显式启用，受限协议）"]);
+  });
+
+  it("still reports unsupported JS extensions and counts only those parts", () => {
+    const report = analyzeCardSupport({
+      data: {
+        name: "混合脚本卡",
+        extensions: {
+          TavernHelper_characterScripts: ["MVU.updateVariable()"],
+          TavernHelper: { entry: true },
+          MVU: { enabled: true },
+        },
+      },
+    });
+    expect(report.findings.map((finding) => finding.id)).toEqual(["js-extensions"]);
+    expect(report.findings[0]).toMatchObject({ severity: "unsupported", count: 2 });
+    expect(report.findings[0].examples?.sort()).toEqual(["MVU", "TavernHelper"]);
+    expect(report.findings[0].detail).toContain("显式");
+    expect(report.findings[0].detail).toContain("隔离");
+    expect(report.findings[0].detail).toContain("API");
+    expect(report.supported).toEqual(["隔离脚本沙箱（需显式启用，受限协议）"]);
+  });
+
+  it("keeps raw script, iframe, and inline event attributes as active-html", () => {
+    const report = analyzeCardSupport({
+      data: {
+        name: "原始 HTML",
+        first_mes:
+          '<iframe src="https://evil.example/x"></iframe>' +
+          '<button onclick="go()">go</button><img onerror="bad()">' +
+          "<script>alert(1)</script>",
+      },
+    });
+    expect(report.findings.map((finding) => finding.id)).toEqual(["active-html"]);
+    expect(report.findings[0]).toMatchObject({ severity: "unsupported", count: 4 });
+    expect(report.findings[0].examples?.join(" ")).toContain("onclick");
+    expect(report.supported).not.toContain("沙箱 iframe 前端卡（tavern-frame 代码块）");
+    expect(report.supported).not.toContain("隔离脚本沙箱（需显式启用，受限协议）");
+  });
+
+  it("supports tavern-frame / tavern-iframe fenced blocks without treating source as raw HTML", () => {
+    const frame =
+      '\u0060\u0060\u0060tavern-frame title="骰子"\n' +
+      '<button onclick="roll()">roll</button><script>alert(1)</script>\n' +
+      "\u0060\u0060\u0060";
+    const report = analyzeCardSupport({ data: { name: "前端卡", first_mes: frame } });
+    expect(report.findings).toEqual([]);
+    expect(report.supported).toEqual(["沙箱 iframe 前端卡（tavern-frame 代码块）"]);
+
+    const tilde = "~~~tavern-iframe\n<div onclick=\"x\">hi</div>\n~~~";
+    const tildeReport = analyzeCardSupport({ data: { name: "前端卡2", first_mes: tilde } });
+    expect(tildeReport.findings).toEqual([]);
+    expect(tildeReport.supported).toEqual(["沙箱 iframe 前端卡（tavern-frame 代码块）"]);
+  });
+
+  it("supports ordinary class, safe inline style, and safe style blocks without findings", () => {
+    const report = analyzeCardSupport({
+      data: {
+        name: "安全 CSS 卡",
+        first_mes:
+          "<style>.card { color: red; font-weight: bold; }</style>" +
+          '<div class="card" style="color: #fff; padding: 4px 8px;">hi</div>',
+      },
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.supported).toEqual(["作用域自定义 CSS（class / style 安全子集）"]);
+  });
+
+  it("does not flag many ordinary class attributes as inline-css", () => {
+    const html = Array.from(
+      { length: 12 },
+      (_, index) => '<div class="c' + index + '" style="color: red">x</div>',
+    ).join("");
+    const report = analyzeCardSupport({ data: { name: "class 卡", first_mes: html } });
+    expect(report.findings).toEqual([]);
+    expect(report.supported).toContain("作用域自定义 CSS（class / style 安全子集）");
+  });
+
+  const dangerousStyleBlocks: Array<[string, string]> = [
+    ["@import", "<style>@import url(https://evil.example/a.css);</style>"],
+    ["@font-face", "<style>@font-face { font-family: x; src: local(x); }</style>"],
+    ["url(", "<style>.x { background: url(https://evil.example/x.png); }</style>"],
+    ["expression", "<style>.x { width: expression(alert(1)); }</style>"],
+    ["position: fixed", "<style>.x { position: fixed; }</style>"],
+    ["!important", "<style>.x { color: red !important; }</style>"],
+  ];
+  it.each(dangerousStyleBlocks)("reports dangerous style block %s as partial inline-css", (name, css) => {
+    const report = analyzeCardSupport({ data: { name: "危险 CSS", first_mes: css } });
+    expect(report.findings.map((finding) => finding.id)).toEqual(["inline-css"]);
+    expect(report.findings[0]).toMatchObject({ severity: "partial", count: 1 });
+    expect(report.findings[0].detail).toContain("过滤");
+    expect(report.findings[0].examples?.join(" ").toLowerCase()).toContain(name.toLowerCase());
+    expect(report.supported).toContain("作用域自定义 CSS（class / style 安全子集）");
+  });
+
+  const dangerousInlineStyles: Array<[string, string]> = [
+    ["position: fixed", '<div style="position: fixed">x</div>'],
+    ["url(", '<div style="background: url(https://evil.example/x)">x</div>'],
+    ["expression", '<div style="width: expression(alert(1))">x</div>'],
+    ["!important", '<div style="color: red !important">x</div>'],
+  ];
+  it.each(dangerousInlineStyles)("reports dangerous inline style %s as partial inline-css", (name, html) => {
+    const report = analyzeCardSupport({ data: { name: "危险内联 CSS", first_mes: html } });
+    expect(report.findings.map((finding) => finding.id)).toEqual(["inline-css"]);
+    expect(report.findings[0]).toMatchObject({ severity: "partial", count: 1 });
+    expect(report.findings[0].detail).toContain("过滤");
+    expect(report.findings[0].examples?.join(" ").toLowerCase()).toContain(name.toLowerCase());
+  });
+
+  it("treats group_only_greetings as supported and not unmapped", () => {
+    const report = analyzeCardSupport({
+      data: { name: "群聊卡", group_only_greetings: ["群聊开场白"] },
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.supported).toEqual(["群聊专用开场白"]);
+  });
+
+  it("keeps unmapped findings for nickname/assets and unknown custom top-level fields only", () => {
+    const report = analyzeCardSupport({
+      data: {
+        name: "未映射卡",
+        nickname: "昵称",
+        assets: [{ type: "icon", uri: "x.png" }],
+        customTop: "值",
+        group_only_greetings: ["群聊开场白"],
+      },
+    });
+    expect(report.findings.map((finding) => finding.id)).toEqual(["unmapped-card-fields"]);
+    expect(report.findings[0]).toMatchObject({ severity: "partial", count: 3 });
+    expect(report.findings[0].examples).toEqual(["nickname", "assets", "customTop"]);
+    expect(report.findings[0].detail).toContain("昵称");
+    expect(report.findings[0].detail).not.toContain("群聊");
+    expect(report.supported).toEqual(["群聊专用开场白"]);
   });
 });

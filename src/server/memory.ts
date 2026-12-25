@@ -84,6 +84,10 @@ export function loadMemoriesForScope(
   userId: string,
   masterId: string | null | undefined,
   sessionId: string | null | undefined,
+  opts: {
+    /** P2-5 群聊：session 私有记忆还按 master_id 过滤（每角色只读自己的） */
+    sessionMasterId?: string | null;
+  } = {},
 ): MemoryEntry[] {
   // 条件尽量下推到 SQL（两边都有索引）：曾在这里把该用户全部记忆读出来再用 JS
   // 过滤，记忆书长大后每次组装提示词都会线性变慢。
@@ -109,6 +113,7 @@ export function loadMemoriesForScope(
           eq(memory.userId, userId),
           eq(memory.enabled, 1),
           eq(memory.sessionId, sessionId),
+          ...(opts.sessionMasterId ? [eq(memory.masterId, opts.sessionMasterId)] : []),
         ),
       )
       .orderBy(desc(memory.createdAt))
@@ -284,6 +289,26 @@ export function deleteMemoriesForSessions(
   const res = db
     .delete(memory)
     .where(and(eq(memory.userId, userId), inArray(memory.sessionId, sessionIds)))
+    .run();
+  return res.changes;
+}
+
+/** P2-5 群聊：删除某会长在某会话的私有记忆（移除参与者 / 清角色数据）；返回删除条数 */
+export function deleteMemoriesForSessionMaster(
+  db: Db,
+  userId: string,
+  sessionId: string,
+  masterId: string,
+): number {
+  const res = db
+    .delete(memory)
+    .where(
+      and(
+        eq(memory.userId, userId),
+        eq(memory.sessionId, sessionId),
+        eq(memory.masterId, masterId),
+      ),
+    )
     .run();
   return res.changes;
 }

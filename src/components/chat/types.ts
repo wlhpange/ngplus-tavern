@@ -31,6 +31,14 @@ export type TimelineItem =
 /** P0 对话模式：quest=任务管线，chat=聊天（酒馆）管线 */
 export type Mode = "quest" | "chat";
 
+/** P2-5 群聊参与者（与 server GroupParticipant 对齐） */
+export interface ChatSessionParticipantSummary {
+  masterId: string;
+  name: string;
+  position: number;
+  isHost: boolean;
+}
+
 export interface ChatSessionSummary {
   id: string;
   title: string;
@@ -38,6 +46,10 @@ export interface ChatSessionSummary {
   messageCount: number;
   /** 该段酒馆对话自己的回复字数档位（1–3 档或 4=不限制） */
   replyLengthTier?: ReplyLengthTier;
+  /** P2-5 群聊会话（单聊 false / 缺省） */
+  isGroup?: boolean;
+  /** P2-5 群聊参与者（position asc，host 0）；单聊 [] */
+  participants?: ChatSessionParticipantSummary[];
 }
 
 /** AI 风月式回复选项：一条可点击的玩家回复 + 风格/行为标签。 */
@@ -64,6 +76,9 @@ export interface ChatResponse {
   /** 本轮落库的真实消息 id（用它们替换本地假 id，生图/删除才找得到） */
   userMessageId?: string;
   masterMessageId?: string;
+  /** P2-5 本轮实际发言者（群聊=当前角色；单聊=会话会长） */
+  speakerId?: string;
+  speakerName?: string;
 }
 
 export interface HistoryResponse {

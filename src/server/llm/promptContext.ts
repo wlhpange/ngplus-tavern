@@ -8,6 +8,7 @@ import { startOfToday } from "../util/time";
 import { parseCard } from "../cards";
 import { getAffinity, getChatMasterId } from "../masters";
 import { loadMemories, loadMemoriesForScope } from "../memory";
+import { isGroupSession } from "../tavern/groupChat";
 import { getWeeklyBossState } from "../weeklyBoss";
 import { getUserPersona, buildUserPersonaLayer } from "../userPersona";
 import { modelFromDb } from "../modelConfig";
@@ -181,8 +182,9 @@ export function loadChatPromptContext(
   db: Db,
   userId: string,
   sessionId?: string | null,
+  masterIdOverride?: string | null,
 ): ChatPromptContext {
-  const masterId = getChatMasterId(db, userId);
+  const masterId = masterIdOverride ?? getChatMasterId(db, userId);
   if (!masterId) {
     throw new Error("存档或会长缺失，请先完成初始化");
   }
@@ -193,10 +195,16 @@ export function loadChatPromptContext(
   .get();
   if (!master) throw new Error(`会长不存在：${masterId}`);
   const userPersona = getUserPersona(db);
+  // P2-5 群聊：每个发言者只注入自己的永久记忆 + 自己在该会话的私有记忆。
+  // 单聊不传 override / 非群聊时保持旧查询（行为不变）。
+  const isolateSessionMemories =
+    masterIdOverride != null && isGroupSession(db, userId, sessionId ?? "");
   return {
   masterName: master.name,
   persona: parseCard(master.personaJson),
-  memories: loadMemoriesForScope(db, userId, master.id, sessionId ?? null),
+  memories: loadMemoriesForScope(db, userId, master.id, sessionId ?? null, {
+    ...(isolateSessionMemories ? { sessionMasterId: master.id } : {}),
+  }),
   userPersona: buildUserPersonaLayer(userPersona),
   userName: userPersona.name,
   };

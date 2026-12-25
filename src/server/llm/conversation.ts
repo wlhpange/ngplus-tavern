@@ -680,5 +680,7 @@ export {
   chatGreetingOptions,
   cycleChatGreeting,
   extractChatMemories,
+  GroupSpeakerError,
+  GROUP_WORLDBOOK_BUDGET_TOKENS,
 } from "./chatTurn";
-export type { ChatConversationResult } from "./chatTurn";
+export type { ChatConversationResult, ChatConversationOptions } from "./chatTurn";

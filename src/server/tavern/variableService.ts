@@ -42,17 +42,23 @@ export interface SessionVariableState {
   values: Record<string, string>;
   /** 值的来源：snapshot | model | user；没有持久化行为 "default" */
   sources: Record<string, string>;
+  /** P2-5 群聊发言者 scope；单聊恒为 "" */
+  scopeMasterId?: string;
 }
 
 export interface GetSessionVariableOptions {
   persona?: PersonaJson;
   masterId?: string | null;
+  /** P2-5 群聊：按发言者 masterId 隔离作用域；默认 ""（单聊） */
+  scopeMasterId?: string | null;
 }
 
 export interface UserVariablePatchInput {
   expectedRevision: number;
   patches?: unknown;
   action?: "resetAll";
+  /** P2-5 群聊发言者 scope；缺省 ""（单聊） */
+  scopeMasterId?: string | null;
 }
 
 export type ApplyUserVariablePatchResult =
@@ -81,7 +87,16 @@ function isRealSnapshotValue(key: string, value: unknown): value is string {
   return true;
 }
 
-function loadVariableRows(db: Db, userId: string, sessionId: string): VariableRow[] {
+function normalizeScope(scopeMasterId?: string | null): string {
+  return typeof scopeMasterId === "string" ? scopeMasterId : "";
+}
+
+function loadVariableRows(
+  db: Db,
+  userId: string,
+  sessionId: string,
+  scopeMasterId = "",
+): VariableRow[] {
   return db
     .select()
     .from(chatSessionVariables)
@@ -89,6 +104,7 @@ function loadVariableRows(db: Db, userId: string, sessionId: string): VariableRo
       and(
         eq(chatSessionVariables.userId, userId),
         eq(chatSessionVariables.sessionId, sessionId),
+        eq(chatSessionVariables.scopeMasterId, scopeMasterId),
       ),
     )
     .all();
@@ -165,9 +181,10 @@ function stateFromParts(
   revision: number,
   fields: VariableFieldDef[],
   rows: VariableRow[],
+  scopeMasterId = "",
 ): SessionVariableState {
   const { values, sources } = buildValuesAndSources(fields, rows);
-  return { sessionId, revision, fields, values, sources };
+  return { sessionId, revision, fields, values, sources, scopeMasterId };
 }
 
 /** 不做 legacy 迁移的只读读取（写完 patch 后返回 state 用，避免 reset 后立刻被迁移回填）。 */
@@ -175,16 +192,22 @@ function readStateWithoutMigration(
   db: Db,
   userId: string,
   sessionId: string,
+  opts: { masterId?: string | null; scopeMasterId?: string | null } = {},
 ): SessionVariableState | null {
   const session = findOwnedSession(db, userId, sessionId);
   if (!session) return null;
-  const card = cardForSession(db, session);
-  const rows = loadVariableRows(db, userId, sessionId);
+  const scope = normalizeScope(opts.scopeMasterId);
+  const card = cardForSession(db, session, {
+    ...(opts.masterId !== undefined ? { masterId: opts.masterId } : {}),
+    scopeMasterId: scope,
+  });
+  const rows = loadVariableRows(db, userId, sessionId, scope);
   return stateFromParts(
     sessionId,
     Number(session.varsRevision ?? 0),
     fieldsForRows(card, rows),
     rows,
+    scope,
   );
 }
 
@@ -203,20 +226,30 @@ export function getOrMigrateSessionVariables(
 ): SessionVariableState {
   const session = findOwnedSession(db, userId, sessionId);
   if (!session) throw new Error("会话不存在或不属于当前用户");
+  const scope = normalizeScope(opts.scopeMasterId);
   const card = cardForSession(db, session, opts);
-  let rows = loadVariableRows(db, userId, sessionId);
+  let rows = loadVariableRows(db, userId, sessionId, scope);
 
   const hasAnyBuiltinRow = rows.some((r) => isBuiltinVariableKey(r.fieldKey));
   if (!hasAnyBuiltinRow) {
+    // P2-5 群聊：该 scope 的发言者还没有任何消息 → 用自己的 mes_example
+    // 初始状态播种（各自卡独立）。单聊 scope="" 不加该条件，保持旧行为。
+    const anyMessageConds = [
+      eq(chatLog.userId, userId),
+      eq(chatLog.sessionId, sessionId),
+    ];
+    if (scope) anyMessageConds.push(eq(chatLog.masterId, scope));
     const anyMessage = db
       .select({ id: chatLog.id })
       .from(chatLog)
-      .where(and(eq(chatLog.userId, userId), eq(chatLog.sessionId, sessionId)))
+      .where(and(...anyMessageConds))
       .limit(1)
       .get();
     let snapshot: StatusSnapshot;
     if (anyMessage) {
-      snapshot = loadLatestStatusSnapshot(db, userId, sessionId);
+      snapshot = scope
+        ? loadLatestStatusSnapshot(db, userId, sessionId, { masterId: scope })
+        : loadLatestStatusSnapshot(db, userId, sessionId);
     } else {
       snapshot = initialStatusSnapshot(card, 0);
     }
@@ -227,6 +260,7 @@ export function getOrMigrateSessionVariables(
     ).map((def) => ({
       sessionId,
       userId,
+      scopeMasterId: scope,
       fieldKey: def.key,
       value: snap[def.key] as string,
       source: "snapshot",
@@ -238,7 +272,7 @@ export function getOrMigrateSessionVariables(
           db.insert(chatSessionVariables).values(row).onConflictDoNothing().run();
         }
       });
-      rows = loadVariableRows(db, userId, sessionId);
+      rows = loadVariableRows(db, userId, sessionId, scope);
     }
   }
 
@@ -248,6 +282,7 @@ export function getOrMigrateSessionVariables(
     Number(session.varsRevision ?? 0),
     fields,
     rows,
+    scope,
   );
 }
 
@@ -262,15 +297,17 @@ export function syncVariablesFromSnapshot(
   userId: string,
   sessionId: string,
   snapshot: StatusSnapshot | null | undefined,
+  opts: { scopeMasterId?: string | null } = {},
 ): boolean {
   try {
     if (!snapshot || typeof snapshot !== "object") return false;
     const session = findOwnedSession(db, userId, sessionId);
     if (!session) return false;
+    const scope = normalizeScope(opts.scopeMasterId);
     let changed = false;
     const now = Date.now();
     tx(db, () => {
-      const rows = loadVariableRows(db, userId, sessionId);
+      const rows = loadVariableRows(db, userId, sessionId, scope);
       const byKey = new Map(rows.map((r) => [r.fieldKey, r]));
       const snap = snapshot as Record<string, unknown>;
       for (const def of BUILTIN_VARIABLE_FIELDS) {
@@ -283,13 +320,18 @@ export function syncVariablesFromSnapshot(
           .values({
             sessionId,
             userId,
+            scopeMasterId: scope,
             fieldKey: def.key,
             value,
             source: "model",
             updatedAt: now,
           })
           .onConflictDoUpdate({
-            target: [chatSessionVariables.sessionId, chatSessionVariables.fieldKey],
+            target: [
+              chatSessionVariables.sessionId,
+              chatSessionVariables.scopeMasterId,
+              chatSessionVariables.fieldKey,
+            ],
             set: { value, source: "model", updatedAt: now },
           })
           .run();
@@ -337,9 +379,12 @@ export function applyUserVariablePatch(
     if (action === "resetAll" && input?.patches !== undefined) {
       return { ok: false, code: "invalid", error: "resetAll 不能同时提交 patches" };
     }
+    // P2-5 群聊发言者 scope：所有读写都限定在该 scope；缺省 "" = 旧单聊。
+    const scope = normalizeScope(input?.scopeMasterId);
+    const scopeOpts = scope ? { scopeMasterId: scope, masterId: scope } : { scopeMasterId: scope };
 
     // 先读只读状态（不做 legacy 迁移）做 revision / patch 校验：失败路径必须零写入。
-    const readOnly = readStateWithoutMigration(db, userId, sessionId);
+    const readOnly = readStateWithoutMigration(db, userId, sessionId, scopeOpts);
     if (!readOnly) {
       return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
     }
@@ -362,7 +407,7 @@ export function applyUserVariablePatch(
     }
 
     // 校验全部通过后才做 legacy 迁移（幂等，不改 revision），再进入写事务。
-    const state = getOrMigrateSessionVariables(db, userId, sessionId);
+    const state = getOrMigrateSessionVariables(db, userId, sessionId, scopeOpts);
     if (state.revision !== expectedRevision) {
       return {
         ok: false,
@@ -398,6 +443,7 @@ export function applyUserVariablePatch(
             and(
               eq(chatSessionVariables.userId, userId),
               eq(chatSessionVariables.sessionId, sessionId),
+              eq(chatSessionVariables.scopeMasterId, scope),
             ),
           )
           .run();
@@ -410,6 +456,7 @@ export function applyUserVariablePatch(
               and(
                 eq(chatSessionVariables.userId, userId),
                 eq(chatSessionVariables.sessionId, sessionId),
+                eq(chatSessionVariables.scopeMasterId, scope),
                 eq(chatSessionVariables.fieldKey, patch.key),
               ),
             )
@@ -420,13 +467,18 @@ export function applyUserVariablePatch(
           .values({
             sessionId,
             userId,
+            scopeMasterId: scope,
             fieldKey: patch.key,
             value: patch.value,
             source: "user",
             updatedAt: now,
           })
           .onConflictDoUpdate({
-            target: [chatSessionVariables.sessionId, chatSessionVariables.fieldKey],
+            target: [
+              chatSessionVariables.sessionId,
+              chatSessionVariables.scopeMasterId,
+              chatSessionVariables.fieldKey,
+            ],
             set: { value: patch.value, source: "user", updatedAt: now },
           })
           .run();
@@ -434,7 +486,7 @@ export function applyUserVariablePatch(
     });
 
     if (raced) {
-      const fresh = readStateWithoutMigration(db, userId, sessionId);
+      const fresh = readStateWithoutMigration(db, userId, sessionId, scopeOpts);
       if (!fresh) return { ok: false, code: "not_found", error: "会话不存在" };
       return {
         ok: false,
@@ -445,7 +497,7 @@ export function applyUserVariablePatch(
       };
     }
 
-    const next = readStateWithoutMigration(db, userId, sessionId);
+    const next = readStateWithoutMigration(db, userId, sessionId, scopeOpts);
     if (!next) return { ok: false, code: "not_found", error: "会话不存在" };
     return { ok: true, state: next };
   } catch (e) {
@@ -470,6 +522,12 @@ export function applyUserVariablePatch(
 export interface ScriptVariablePatchInput {
   expectedRevision: number;
   patches?: unknown;
+  /** P2-5 群聊发言者 scope；缺省 ""（单聊）。也支持第 5 参 opts.scopeMasterId。 */
+  scopeMasterId?: string | null;
+}
+
+export interface ScriptVariablePatchOptions {
+  scopeMasterId?: string | null;
 }
 
 export type ApplyScriptVariablePatchResult =
@@ -488,6 +546,7 @@ export function applyScriptVariablePatch(
   userId: string,
   sessionId: string,
   input: ScriptVariablePatchInput,
+  opts: ScriptVariablePatchOptions = {},
 ): ApplyScriptVariablePatchResult {
   try {
     const expectedRevision = input?.expectedRevision;
@@ -498,9 +557,11 @@ export function applyScriptVariablePatch(
     ) {
       return { ok: false, code: "validation", error: "expectedRevision 必须是非负整数" };
     }
+    const scope = normalizeScope(opts?.scopeMasterId ?? input?.scopeMasterId);
+    const scopeOpts = scope ? { scopeMasterId: scope, masterId: scope } : { scopeMasterId: scope };
 
     // 只读读取（不迁移、不写入）做会话归属 / revision / 整笔校验。
-    const readOnly = readStateWithoutMigration(db, userId, sessionId);
+    const readOnly = readStateWithoutMigration(db, userId, sessionId, scopeOpts);
     if (!readOnly) {
       return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
     }
@@ -546,7 +607,7 @@ export function applyScriptVariablePatch(
         return;
       }
 
-      const rows = loadVariableRows(db, userId, sessionId);
+      const rows = loadVariableRows(db, userId, sessionId, scope);
       const existingByKey = new Map(rows.map((r) => [r.fieldKey, r]));
       const ops: NormalizedVariablePatch[] = [];
       const localSkipped: string[] = [];
@@ -594,6 +655,7 @@ export function applyScriptVariablePatch(
               and(
                 eq(chatSessionVariables.userId, userId),
                 eq(chatSessionVariables.sessionId, sessionId),
+                eq(chatSessionVariables.scopeMasterId, scope),
                 eq(chatSessionVariables.fieldKey, op.key),
               ),
             )
@@ -604,13 +666,18 @@ export function applyScriptVariablePatch(
           .values({
             sessionId,
             userId,
+            scopeMasterId: scope,
             fieldKey: op.key,
             value: op.value,
             source: "script",
             updatedAt: now,
           })
           .onConflictDoUpdate({
-            target: [chatSessionVariables.sessionId, chatSessionVariables.fieldKey],
+            target: [
+              chatSessionVariables.sessionId,
+              chatSessionVariables.scopeMasterId,
+              chatSessionVariables.fieldKey,
+            ],
             set: { value: op.value, source: "script", updatedAt: now },
           })
           .run();
@@ -621,7 +688,7 @@ export function applyScriptVariablePatch(
       return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
     }
     if (conflict) {
-      const fresh = readStateWithoutMigration(db, userId, sessionId);
+      const fresh = readStateWithoutMigration(db, userId, sessionId, scopeOpts);
       if (!fresh) {
         return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
       }
@@ -633,7 +700,7 @@ export function applyScriptVariablePatch(
         state: fresh,
       };
     }
-    const next = readStateWithoutMigration(db, userId, sessionId);
+    const next = readStateWithoutMigration(db, userId, sessionId, scopeOpts);
     if (!next) {
       return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
     }
@@ -647,13 +714,19 @@ export function applyScriptVariablePatch(
   }
 }
 
-/** 清理会话变量（删除会话 / 换开场白 / 空会话重落开场白）；返回删除的行数。 */
+/**
+ * 清理会话变量（删除会话 / 换开场白 / 空会话重落开场白）；返回删除的行数。
+ * P2-5：给了 scopeMasterId（含 ""）→ 只删该发言者 scope；
+ * 省略 / undefined / null → 删该会话所有 scope（旧单人删除语义不变）。
+ */
 export function clearSessionVariables(
   db: Db,
   userId: string,
   sessionId: string,
+  scopeMasterId?: string | null,
 ): number {
   try {
+    const hasScope = scopeMasterId !== undefined && scopeMasterId !== null;
     let deleted = 0;
     tx(db, () => {
       deleted = db
@@ -662,13 +735,20 @@ export function clearSessionVariables(
           and(
             eq(chatSessionVariables.userId, userId),
             eq(chatSessionVariables.sessionId, sessionId),
+            ...(hasScope
+              ? [eq(chatSessionVariables.scopeMasterId, scopeMasterId as string)]
+              : []),
           ),
         )
         .run().changes;
-      db.update(chatSessions)
-        .set({ varsRevision: 0 })
-        .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
-        .run();
+      // 整会话清空（旧语义）才把 revision 归零；只清一个发言者 scope 时
+      // 其它 scope 仍在，保留全局 revision 不动（不破坏其它发言者的乐观并发）。
+      if (!hasScope) {
+        db.update(chatSessions)
+          .set({ varsRevision: 0 })
+          .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
+          .run();
+      }
     });
     return deleted;
   } catch {

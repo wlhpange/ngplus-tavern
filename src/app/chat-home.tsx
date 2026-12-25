@@ -724,7 +724,7 @@ export default function Home({
             id: data.masterMessageId ?? `local_m_${now}`,
             role: "master",
             content: data.reply,
-            sender: masterName,
+            sender: data.speakerName ?? masterName,
             createdAt: now,
           },
         });
@@ -765,6 +765,18 @@ export default function Home({
       setStreamingReply("");
     }
   }
+
+  // P2-3：沙箱 iframe 的 send 动作（host 已校验）交给当前聊天发送函数。
+  useEffect(() => {
+    const onFrameAction = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ kind?: unknown; text?: unknown }>).detail;
+      if (!detail || detail.kind !== "send" || typeof detail.text !== "string") return;
+      if (modeRef.current !== "chat") return;
+      void send(detail.text);
+    };
+    window.addEventListener("ngplus:tavern-frame-action", onFrameAction);
+    return () => window.removeEventListener("ngplus:tavern-frame-action", onFrameAction);
+  }, [send]);
 
   /** 聊天模式有背景时：背景铺满整页，消息泡转半透明，让场景真正透出来 */
   const bgVisible = mode === "chat" && Boolean(background);

@@ -5,6 +5,7 @@ import { chatLog, chatSessions, masters } from "../db/schema";
 import { allGreetings, parseCard } from "../cards";
 import { modelFromDb } from "../modelConfig";
 import { getRpSettings } from "../rp";
+import { getChatMasterId } from "../masters";
 import { getUserPersona } from "../userPersona";
 import { activateWorldBook, listWorldBookEntries } from "../worldbook";
 import { saveExtractedMemories } from "../memory";
@@ -32,6 +33,12 @@ import {
   getOrMigrateSessionVariables,
   syncVariablesFromSnapshot,
 } from "../tavern/variableService";
+import {
+  GROUP_WORLDBOOK_BUDGET_TOKENS,
+  isGroupSession,
+  listGroupParticipants,
+  pickGroupSpeaker,
+} from "../tavern/groupChat";
 import { extractStatusSnapshot } from "../../lib/tavern/status";
 import type { VariableContext } from "../../lib/tavern/variables";
 import {
@@ -75,6 +82,9 @@ export interface ChatConversationResult {
   replyText: string;
   userMessageId: string;
   masterMessageId: string;
+  /** P2-5 本轮实际发言者（单聊 = 会话所属会长） */
+  speakerId: string;
+  speakerName: string;
 }
 
 /**
@@ -84,7 +94,19 @@ export interface ChatConversationResult {
 export interface ChatConversationOptions extends ConversationOptions {
   /** 世界书 probability 判定随机源；不传则 activateWorldBook 默认 Math.random */
   worldbookRandom?: () => number;
+  /** P2-5：群聊显式指定发言人；必须是该会话参与者（未指定走确定性轮转） */
+  speakerId?: string;
 }
+
+/** P2-5：显式 speakerId 不是该会话可发言者时抛出（路由层转 HTTP 400「未知发言人」）。 */
+export class GroupSpeakerError extends Error {
+  constructor(message = "未知发言人") {
+    super(message);
+    this.name = "GroupSpeakerError";
+  }
+}
+
+export { GROUP_WORLDBOOK_BUDGET_TOKENS };
 
 /**
  * 判断落库的首条 master 内容是否匹配第 i 条开场白的任一历史形态：
@@ -116,6 +138,10 @@ export function ensureChatGreeting(db: Db, userId: string, sessionId: string): v
     .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
     .get();
   if (!session) return;
+
+  // P2-5 群聊只使用 group_only_greetings（创建时写入）；不会走单人 first_mes 的
+  // 落库/修复逻辑，直接 no-op。
+  if (isGroupSession(db, userId, sessionId)) return;
 
   const existing = db
     .select({ id: chatLog.id })
@@ -201,6 +227,8 @@ export function chatGreetingOptions(
   .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
   .get();
   if (!session) return { greetings: [], currentIndex: 0 };
+  // P2-5 群聊没有单人开场白可切换
+  if (isGroupSession(db, userId, sessionId)) return { greetings: [], currentIndex: 0 };
   const master = db
   .select()
   .from(masters)
@@ -269,6 +297,10 @@ export function cycleChatGreeting(
   .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
   .get();
   if (!session) return { ok: false, reason: "会话不存在" };
+  // P2-5 群聊：不删消息、不清变量，直接拒绝单人开场白 swipe
+  if (isGroupSession(db, userId, sessionId)) {
+    return { ok: false, reason: "群聊不支持切换单人开场白" };
+  }
   const master = db
   .select()
   .from(masters)
@@ -319,15 +351,53 @@ export async function runChatConversation(
   sessionId: string,
   opts: ChatConversationOptions = {},
 ): Promise<ChatConversationResult> {
-  const ctx = loadChatPromptContext(db, userId, sessionId);
+  // P2-5：先定会话 / 发言者；显式 speakerId 必须在参与者内（校验在写库前）。
+  const sessionRow = db
+    .select()
+    .from(chatSessions)
+    .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
+    .get();
+  const group = isGroupSession(db, userId, sessionId);
+  const participants = group ? listGroupParticipants(db, userId, sessionId) : [];
+  let speakerId: string;
+  if (group) {
+    if (opts.speakerId !== undefined) {
+      const explicit = typeof opts.speakerId === "string" ? opts.speakerId.trim() : "";
+      if (!explicit || !participants.some((p) => p.masterId === explicit)) {
+        throw new GroupSpeakerError("未知发言人");
+      }
+      speakerId = explicit;
+    } else {
+      const picked = pickGroupSpeaker(db, userId, sessionId);
+      if (!picked) throw new GroupSpeakerError("未知发言人");
+      speakerId = picked;
+    }
+  } else {
+    if (opts.speakerId !== undefined) {
+      const explicit = typeof opts.speakerId === "string" ? opts.speakerId.trim() : "";
+      if (explicit !== (sessionRow?.masterId ?? "")) {
+        throw new GroupSpeakerError("未知发言人");
+      }
+    }
+    speakerId = sessionRow?.masterId ?? getChatMasterId(db, userId) ?? "";
+  }
+  const ctx = loadChatPromptContext(db, userId, sessionId, speakerId || undefined);
+  const speakerName = ctx.masterName;
   const history = loadHistory(db, userId, "chat", sessionId);
   // P2-1：显式会话变量（必要时从旧消息 / mes_example 种子迁移）。
   // 读取失败只回退 undefined（旧行为），不拖垮聊天。
   let variables: VariableContext | undefined;
   try {
-    const variableState = getOrMigrateSessionVariables(db, userId, sessionId, {
-      persona: ctx.persona,
-    });
+    // P2-5 群聊变量 scope=当前发言者；单聊不传 scope（""）保持旧行为。
+    const variableState = group
+      ? getOrMigrateSessionVariables(db, userId, sessionId, {
+          persona: ctx.persona,
+          scopeMasterId: speakerId,
+          masterId: speakerId,
+        })
+      : getOrMigrateSessionVariables(db, userId, sessionId, {
+          persona: ctx.persona,
+        });
     variables = { fields: variableState.fields, values: variableState.values };
   } catch (e) {
     console.warn(
@@ -341,15 +411,13 @@ export async function runChatConversation(
   // 会过滤 fallback，不至于把 mes_example 的 index0 种子错套到 alternate 剧情上。
   // index0 开场白已用真实种子填充落库，可从 greeting 消息自然抽到；没有 master
   // 消息/没有快照时就空快照走 fallback。只用于本轮提示词/输出展开，不落库。
-  const priorSnapshot = loadLatestStatusSnapshot(db, userId, sessionId);
+  const priorSnapshot = group
+    ? loadLatestStatusSnapshot(db, userId, sessionId, { masterId: speakerId })
+    : loadLatestStatusSnapshot(db, userId, sessionId);
 
-  // P2 世界书：按最近历史扫描激活；before/after 进系统提示词，at_depth 注入历史
-  const sessionRow = db
-  .select()
-  .from(chatSessions)
-  .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
-  .get();
-  const entries = listWorldBookEntries(db, userId, sessionRow?.masterId ?? null);
+  // P2 世界书：按最近历史扫描激活；before/after 进系统提示词，at_depth 注入历史。
+  // P2-5 群聊：只取当前发言者自己的书；单聊仍取 session.masterId 的书。
+  const entries = listWorldBookEntries(db, userId, speakerId);
   // P1-2 动态世界书：turn = 本轮生成前该会话 role='user' 消息数（0-based）；
   // state 按 user_id + session_id 读取（删消息/回滚后 turn 按新计数自然重算）。
   const worldbookTurn = countSessionUserTurns(db, userId, sessionId);
@@ -361,6 +429,7 @@ export async function runChatConversation(
     })),
     turn: worldbookTurn,
     state: worldbookState,
+    ...(group ? { budgetTokens: GROUP_WORLDBOOK_BUDGET_TOKENS } : {}),
     ...(opts.worldbookRandom ? { random: opts.worldbookRandom } : {}),
   });
   // 本轮触发即持久化（含 sticky/cooldown 窗口）：即使随后 LLM 调用失败也保留，
@@ -583,12 +652,14 @@ export async function runChatConversation(
   touchSession(db, userId, sessionId);
 
   // 刻意不做 sanitizeReply：RP 语境里清洗破折号/markdown 是破坏性的
+  // P2-5 群聊回复归属当前发言者；单聊仍旧 session.masterId。
+  const replyMasterId = group ? speakerId : sessionRow?.masterId ?? undefined;
   const masterMessageId = insertChat(
   db,
   userId,
   "master",
   replyText,
-  sessionRow?.masterId ?? undefined,
+  replyMasterId,
   "chat",
   sessionId,
   );
@@ -602,6 +673,7 @@ export async function runChatConversation(
       userId,
       sessionId,
       extractStatusSnapshot(replyText),
+      group ? { scopeMasterId: speakerId } : undefined,
     );
   } catch (e) {
     console.warn("[chat] 会话变量同步失败：", e instanceof Error ? e.message : e);
@@ -611,8 +683,8 @@ export async function runChatConversation(
   // 抽取结果写入当前（聊天）会长的记忆书，供以后的任务/聊天注入。
   const extractor =
     opts.memoryExtractor !== undefined ? opts.memoryExtractor : defaultMemoryExtractor(db);
-  if (extractor && sessionRow?.masterId) {
-    const masterId = sessionRow.masterId;
+  if (extractor && replyMasterId) {
+    const masterId = replyMasterId;
     void extractChatMemories(db, userId, masterId, sessionId, ctx.masterName, {
       extractor,
     }).catch((e) =>
@@ -620,7 +692,7 @@ export async function runChatConversation(
     );
   }
 
-  return { replyText, userMessageId, masterMessageId };
+  return { replyText, userMessageId, masterMessageId, speakerId, speakerName };
 }
 
 /**

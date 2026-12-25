@@ -32,18 +32,20 @@ export function loadLatestStatusSnapshot(
   db: Db,
   userId: string,
   sessionId: string,
+  opts: { masterId?: string | null } = {},
 ): StatusSnapshot {
+  const conds = [
+    eq(chatLog.userId, userId),
+    eq(chatLog.mode, "chat"),
+    eq(chatLog.sessionId, sessionId),
+    eq(chatLog.role, "master"),
+  ];
+  // P2-5 群聊：只看当前发言者自己的 master 消息快照（单聊不传 opts 完全不变）
+  if (opts?.masterId) conds.push(eq(chatLog.masterId, opts.masterId));
   const rows = db
     .select({ content: chatLog.content })
     .from(chatLog)
-    .where(
-      and(
-        eq(chatLog.userId, userId),
-        eq(chatLog.mode, "chat"),
-        eq(chatLog.sessionId, sessionId),
-        eq(chatLog.role, "master"),
-      ),
-    )
+    .where(and(...conds))
     .orderBy(desc(sql<number>`chat_log.rowid`))
     .limit(20)
     .all();

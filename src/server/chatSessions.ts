@@ -1,10 +1,15 @@
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import type { Db } from "./db";
-import { chatSessions, chatLog, memory } from "./db/schema";
+import { chatGroupParticipants, chatSessions, chatLog, memory } from "./db/schema";
 import { deleteMemoriesForSessions } from "./memory";
 import { clearSessionWorldbookState } from "./tavern/worldbookRuntime";
 import { clearSessionVariables } from "./tavern/variableService";
+import {
+  isGroupSession,
+  listGroupParticipants,
+  type GroupParticipant,
+} from "./tavern/groupChat";
 import { DEFAULT_REPLY_LENGTH_TIER, type ReplyLengthTier } from "../lib/chatReplyLength";
 
 /**
@@ -15,6 +20,8 @@ import { DEFAULT_REPLY_LENGTH_TIER, type ReplyLengthTier } from "../lib/chatRepl
  * - 换会长后旧会话仍归原会长（在该会长任内可见），不会串到新会长。
  * - scene 字段为后续立绘/背景预留。
  */
+
+export type ChatSessionParticipant = GroupParticipant;
 
 export interface ChatSession {
   id: string;
@@ -27,6 +34,22 @@ export interface ChatSession {
   messageCount: number;
   /** 酒馆回复字数档位（每段会话独立） */
   replyLengthTier: ReplyLengthTier;
+  /** P2-5 群聊会话（有参与者行）；单聊 false */
+  isGroup: boolean;
+  /** P2-5 群聊参与者（position asc，host 0）；单聊 [] */
+  participants: GroupParticipant[];
+}
+
+function groupMeta(
+  db: Db,
+  userId: string,
+  sessionId: string,
+): { isGroup: boolean; participants: GroupParticipant[] } {
+  const isGroup = isGroupSession(db, userId, sessionId);
+  return {
+    isGroup,
+    participants: isGroup ? listGroupParticipants(db, userId, sessionId) : [],
+  };
 }
 
 /** 某会长当前的会话列表（不含已归档），按最近更新倒序 */
@@ -52,6 +75,7 @@ export function listSessions(db: Db, userId: string, masterId: string): ChatSess
       updatedAt: s.updatedAt,
       messageCount: countMessages(db, userId, s.id),
       replyLengthTier: (s.replyLengthTier ?? DEFAULT_REPLY_LENGTH_TIER) as ReplyLengthTier,
+      ...groupMeta(db, userId, s.id),
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
@@ -80,6 +104,7 @@ export function getSession(db: Db, userId: string, sessionId: string): ChatSessi
     updatedAt: s.updatedAt,
     messageCount: countMessages(db, userId, s.id),
     replyLengthTier: (s.replyLengthTier ?? DEFAULT_REPLY_LENGTH_TIER) as ReplyLengthTier,
+    ...groupMeta(db, userId, s.id),
   };
 }
 
@@ -153,6 +178,10 @@ export function deleteSession(db: Db, userId: string, sessionId: string): boolea
     .where(and(eq(chatLog.userId, userId), eq(chatLog.sessionId, sessionId)))
     .run();
   db.delete(chatSessions).where(eq(chatSessions.id, sessionId)).run();
+  // P2-5 群聊：参与者行随会话一并删除（所有 user，按 session_id 清理）
+  db.delete(chatGroupParticipants)
+    .where(eq(chatGroupParticipants.sessionId, sessionId))
+    .run();
   deleteMemoriesForSessions(db, userId, [sessionId]);
   // P1-2：会话没了，世界书动态状态也一起清掉（按 userId + sessionId 隔离）
   clearSessionWorldbookState(db, userId, sessionId);
@@ -197,6 +226,19 @@ export function purgeMasterChatData(
   masterId: string,
 ): PurgedMasterChatData {
   const sessionIds = listSessionIdsForMaster(db, userId, masterId);
+  // P2-5：该会长作为参与者出现的其它群会话（host 是别的会长）也需退出清理。
+  const participantSessionIds = db
+    .select({ sessionId: chatGroupParticipants.sessionId })
+    .from(chatGroupParticipants)
+    .where(
+      and(
+        eq(chatGroupParticipants.userId, userId),
+        eq(chatGroupParticipants.masterId, masterId),
+      ),
+    )
+    .all()
+    .map((r) => r.sessionId)
+    .filter((id) => !sessionIds.includes(id));
 
   const messageCond = sessionIds.length
     ? or(eq(chatLog.masterId, masterId), inArray(chatLog.sessionId, sessionIds))
@@ -220,6 +262,26 @@ export function purgeMasterChatData(
         .where(and(eq(chatSessions.userId, userId), inArray(chatSessions.id, sessionIds)))
         .run().changes
     : 0;
+
+  // P2-5 群聊：host 名下会话的参与者行全删（按 session_id，不挑 user）；
+  // 该会长在别 host 群里的参与行也移除，防止「幽灵发言者」。
+  if (sessionIds.length) {
+    db.delete(chatGroupParticipants)
+      .where(inArray(chatGroupParticipants.sessionId, sessionIds))
+      .run();
+  }
+  for (const sid of participantSessionIds) {
+    db.delete(chatGroupParticipants)
+      .where(
+        and(
+          eq(chatGroupParticipants.sessionId, sid),
+          eq(chatGroupParticipants.masterId, masterId),
+        ),
+      )
+      .run();
+    // 只清该发言者 scope 的变量，不碰同群其它人的变量
+    clearSessionVariables(db, userId, sid, masterId);
+  }
 
   // P1-2：会长名下的会话全部删除 → 逐会话清空世界书动态状态（userId + sessionId 隔离）
   for (const sessionId of sessionIds) {

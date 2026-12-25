@@ -147,6 +147,7 @@ describe("P2-1 DB schema / 迁移", () => {
     expect(cols.map((c) => c.name)).toEqual([
       "session_id",
       "user_id",
+      "scope_master_id",
       "field_key",
       "value",
       "source",
@@ -154,9 +155,12 @@ describe("P2-1 DB schema / 迁移", () => {
     ]);
     expect(cols.filter((c) => c.pk > 0).map((c) => c.name)).toEqual([
       "session_id",
+      "scope_master_id",
       "field_key",
     ]);
     const byName = new Map(cols.map((c) => [c.name, c]));
+    expect(byName.get("scope_master_id")!.notnull).toBe(1);
+    expect(byName.get("scope_master_id")!.dflt_value).toBe("''");
     expect(byName.get("value")!.notnull).toBe(1);
     expect(byName.get("value")!.dflt_value).toBe("''");
     expect(byName.get("source")!.notnull).toBe(1);

@@ -212,7 +212,9 @@ export function queryRecords(
       try {
         const masterId =
           mode === "chat"
-            ? (r.sessionId ? sessionMasterMap?.get(r.sessionId) ?? r.masterId : r.masterId)
+            ? // P2-5 群聊：masterId 是发言者，优先用 r.masterId；只有空
+              // （如 user 消息）才回退 session→host 的映射（与旧单人一致）。
+              (r.masterId ?? (r.sessionId ? sessionMasterMap?.get(r.sessionId) ?? null : null))
             : r.masterId;
         const scripts = scriptsForMaster(masterId);
         if (scripts.length > 0 && typeof content === "string") {

@@ -14,6 +14,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import "./HomePage.css";
@@ -31,11 +32,13 @@ import type {
   ReplyOptionsResponse,
   TimelineItem,
 } from "./types";
+import type { ChatSessionParticipantSummary } from "@/components/chat/types";
 import { dayKey, itemKey, itemTime, mergeItems } from "@/components/chat/timeline";
 import { ATTR_LABEL } from "@/lib/labels";
 import { DEFAULT_REPLY_LENGTH_TIER, type ReplyLengthTier } from "@/lib/chatReplyLength";
 import {
   Avatar,
+  Badge,
   Btn,
   IconBtn,
   Kicker,
@@ -58,11 +61,13 @@ import { ImageRequestModal } from "./ImageRequestModal";
 import { ReplyLengthControl, ReplyOptionsPanel } from "./ReplyControls";
 import VariablePanel from "./VariablePanel";
 import SandboxPanel from "./SandboxPanel";
+import GroupChatDialog from "./GroupChatDialog";
 
 const MODE_KEY = "ngplus.chat.mode";
 const PORTRAIT_SIDE_KEY = "ngplus.portrait.side";
 const RENDER_PAGE = 60;
 const NOTICE_TTL = 30_000;
+const EMPTY_PARTICIPANTS: ChatSessionParticipantSummary[] = [];
 
 interface QuestBrief {
   id: string;
@@ -129,6 +134,8 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null);
   const [notices, setNotices] = useState<{ id: number; text: string }[]>([]);
   const [greetingEditorOpen, setGreetingEditorOpen] = useState(false);
+  const [groupDialogOpen, setGroupDialogOpen] = useState(false);
+  const [groupSpeakerId, setGroupSpeakerId] = useState<string | null>(null);
   const [bgBusy, setBgBusy] = useState(false);
   const [quests, setQuests] = useState<QuestBrief[]>([]);
   const [today] = useState(() => new Date());
@@ -177,6 +184,40 @@ export default function HomePage() {
 
   const sendingHere = sending && sendingCtx?.mode === mode && sendingCtx?.sessionId === sessionId;
   const busy = sending || serverPending;
+
+  // P2-5 群聊：当前会话的参与者来自会话列表（完整 loadTimeline 返回 sessions）。
+  const currentSessionSummary = useMemo(
+    () => (mode === "chat" && sessionId ? sessions.find((s) => s.id === sessionId) ?? null : null),
+    [mode, sessionId, sessions],
+  );
+  const isGroupChat = Boolean(currentSessionSummary?.isGroup);
+  const groupParticipants = isGroupChat
+    ? currentSessionSummary?.participants ?? EMPTY_PARTICIPANTS
+    : EMPTY_PARTICIPANTS;
+  // 群聊的发起者必须是当前聊天会长；以服务端返回的 activeMasterId 为准。
+  const groupHost = useMemo(() => {
+    if (mode !== "chat") return null;
+    const id = activeChatMasterId ?? ctx.settings?.chatMasterEffectiveId ?? null;
+    if (!id) return null;
+    const matched = ctx.masters.find((m) => m.id === id);
+    return { id, name: matched?.name ?? masterName };
+  }, [mode, activeChatMasterId, ctx.settings?.chatMasterEffectiveId, ctx.masters, masterName]);
+
+  // 会话切换 / 切回非群聊 → 回到自动轮换；被移除的角色不能继续当发言人。
+  useEffect(() => {
+    setGroupSpeakerId(null);
+  }, [sessionId, mode]);
+  useEffect(() => {
+    if (groupSpeakerId === null) return;
+    if (!isGroupChat || !groupParticipants.some((p) => p.masterId === groupSpeakerId)) {
+      setGroupSpeakerId(null);
+    }
+  }, [groupSpeakerId, isGroupChat, groupParticipants]);
+
+  // 群聊暂不支持脚本沙箱：切到群聊时收起可能在单聊开着的脚本面板。
+  useEffect(() => {
+    if (isGroupChat) setScriptsOpen(false);
+  }, [isGroupChat]);
 
   // Derived master / portrait for the right rail.
   const displayMaster = useMemo(() => {
@@ -331,6 +372,7 @@ export default function HomePage() {
     setGreeting(null);
     setUserSpoke(false);
     setServerPending(false);
+    setGroupDialogOpen(false);
     loadTimeline(next, null);
   }, [loadTimeline]);
 
@@ -724,6 +766,10 @@ export default function HomePage() {
     setReplyOptionsError(null);
     const m = mode;
     const sess = sessionId;
+    const speakerForSend =
+      isGroupChat && groupSpeakerId && groupParticipants.some((p) => p.masterId === groupSpeakerId)
+        ? groupSpeakerId
+        : null;
     sendingRef.current = true;
     sendTargetRef.current = { mode: m, sessionId: sess };
     const localId = "local_u_" + Date.now();
@@ -742,7 +788,13 @@ export default function HomePage() {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: value, mode: m, sessionId: sess, replyLengthTier }),
+        body: JSON.stringify({
+          message: value,
+          mode: m,
+          sessionId: sess,
+          replyLengthTier,
+          ...(m === "chat" && speakerForSend ? { speakerId: speakerForSend } : {}),
+        }),
       });
       if (!res.ok || !res.body) {
         const d = (await res.json().catch(() => ({}))) as { error?: string };
@@ -792,7 +844,7 @@ export default function HomePage() {
             id: data.masterMessageId ?? "local_m_" + now,
             role: "master",
             content: data.reply,
-            sender: masterNameRef.current,
+            sender: data.speakerName ?? masterNameRef.current,
             createdAt: now,
           },
         });
@@ -807,6 +859,8 @@ export default function HomePage() {
           return mergeItems(base, additions);
         });
         setUserSpoke(true);
+        // 「本轮发言」只作用于这一轮：落定后回到自动轮换。
+        if (isGroupChat && speakerForSend) setGroupSpeakerId(null);
         const reminders = Array.from(new Set([...(data.reminderNotices ?? []), ...(data.settlementNotices ?? [])]));
         if (reminders.length) addNotices(reminders);
         if (data.ceremony) ctx.showCeremony(data.ceremony);
@@ -823,7 +877,19 @@ export default function HomePage() {
       setSendingCtx(null);
       setStreamingReply("");
     }
-  }, [sending, serverPending, mode, sessionId, replyLengthTier, addNotices, ctx]);
+  }, [sending, serverPending, mode, sessionId, replyLengthTier, addNotices, ctx, isGroupChat, groupSpeakerId, groupParticipants]);
+
+  // P2-3：沙箱 iframe 交互控件经 postMessage + host 校验后派发的 send 动作；只交给当前聊天发送流程。
+  useEffect(() => {
+    const onFrameAction = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ kind?: unknown; text?: unknown }>).detail;
+      if (!detail || detail.kind !== "send" || typeof detail.text !== "string") return;
+      if (modeRef.current !== "chat") return;
+      void send(detail.text);
+    };
+    window.addEventListener("ngplus:tavern-frame-action", onFrameAction);
+    return () => window.removeEventListener("ngplus:tavern-frame-action", onFrameAction);
+  }, [send]);
 
   // MARK: derived render data
 
@@ -833,6 +899,8 @@ export default function HomePage() {
   const activeQuests = quests.filter((q) => q.status === "active" || q.status === "proposed" || q.status === "overdue").slice(0, 3);
 
   const showTyping = sendingHere || (serverPending && !sendingHere);
+  const activeGroupSpeaker = groupParticipants.find((p) => p.masterId === groupSpeakerId) ?? null;
+  const typingSpeakerName = isGroupChat ? activeGroupSpeaker?.name ?? "下一位成员" : masterName;
   const lastChatMessage = useMemo(() => {
     if (mode !== "chat" || !items) return null;
     for (let i = items.length - 1; i >= 0; i--) {
@@ -1049,11 +1117,17 @@ export default function HomePage() {
                 <i className={cx("ngd-statusdot", serverPending ? "is-busy" : "")} />
                 <span>{serverPending ? "正在想" : "在灯下"}</span>
               </div>
-              <div className="ngd-chatmast-sub">{mode === "chat" ? "酒馆 · 在这里不必成为谁" : "任务 · 把想做的事锻造成委托"}</div>
+              <div className="ngd-chatmast-sub">
+                {mode === "chat"
+                  ? isGroupChat
+                    ? `群聊 · ${groupParticipants.map((p) => p.name).join(" / ")}`
+                    : "酒馆 · 在这里不必成为谁"
+                  : "任务 · 把想做的事锻造成委托"}
+              </div>
             </div>
             <div className="ngd-chatmast-right">
               {showTyping ? (
-                <span className="ngd-typing-status"><i /><i /><i /> 正在回复</span>
+                <span className="ngd-typing-status"><i /><i /><i /> {typingSpeakerName} 正在回复</span>
               ) : null}
             </div>
           </div>
@@ -1062,12 +1136,21 @@ export default function HomePage() {
             <div className="ngd-chatsub">
               <span className="ngd-chatsub-title">
                 <span>{sessions.find((s) => s.id === sessionId)?.title ?? "新的对话"}</span>
-                <em>{sessions.length} 段</em>
+                <em>{isGroupChat ? "群聊 · " : ""}{sessions.length} 段</em>
               </span>
               <span className="ngd-chatsub-actions">
-                {greeting && greeting.greetings.length > 1 && !userSpoke ? (
+                {!isGroupChat && greeting && greeting.greetings.length > 1 && !userSpoke ? (
                   <button type="button" className="ngd-textbtn gold" onClick={() => void cycleGreeting()}>换一条开场白</button>
                 ) : null}
+                <button
+                  type="button"
+                  className="ngd-textbtn gold"
+                  onClick={() => setGroupDialogOpen(true)}
+                  disabled={!sessionId || items === null}
+                  title="发起群聊或管理当前群聊（2–4 人）"
+                >
+                  <Users size={11} /> 群聊
+                </button>
                 {bgURL ? (
                   <button type="button" className="ngd-textbtn" onClick={() => void setBackgroundFile(null)} disabled={bgBusy}>清除背景</button>
                 ) : null}
@@ -1110,9 +1193,9 @@ export default function HomePage() {
                   {listNodes}
                   {showTyping ? (
                     <div className="ngd-msgrow is-master ngd-streamrow">
-                      <Avatar name={masterName} url={normalURL} size={28} className="ngd-msgavatar" />
+                      <Avatar name={typingSpeakerName} url={normalURL} size={28} className="ngd-msgavatar" />
                       <div className="ngd-msgmain">
-                        <div className="ngd-msgmeta"><span className="ngd-msgsender">{masterName}</span><span className="ngd-msgtime">此刻</span></div>
+                        <div className="ngd-msgmeta"><span className="ngd-msgsender">{typingSpeakerName}</span><span className="ngd-msgtime">此刻</span></div>
                         <div className="ngd-bubble is-streaming">
                           {streamingReply ? <span className="ngd-streamtext">{streamingReply}</span> : (
                             <span className="ngd-typingdots"><i /><i /><i /></span>
@@ -1178,6 +1261,34 @@ export default function HomePage() {
               />
             ) : null}
             {error ? <InlineError onRetry={() => loadTimeline(modeRef.current, modeRef.current === "chat" ? sessionRef.current : null)}>{error}</InlineError> : null}
+            {isGroupChat ? (
+              <div className="ngd-groupspeaker" role="group" aria-label="本轮发言">
+                <span className="ngd-groupspeaker-label">本轮发言</span>
+                <button
+                  type="button"
+                  className={cx("ngd-groupspeaker-btn", groupSpeakerId === null && "is-on")}
+                  aria-pressed={groupSpeakerId === null}
+                  disabled={busy || items === null}
+                  onClick={() => setGroupSpeakerId(null)}
+                  title="由服务端按参与者顺序自动轮换下一位"
+                >
+                  自动轮换
+                </button>
+                {groupParticipants.map((p) => (
+                  <button
+                    key={p.masterId}
+                    type="button"
+                    className={cx("ngd-groupspeaker-btn", groupSpeakerId === p.masterId && "is-on")}
+                    aria-pressed={groupSpeakerId === p.masterId}
+                    disabled={busy || items === null}
+                    onClick={() => setGroupSpeakerId(p.masterId)}
+                    title={p.isHost ? "由发起者主持本轮回复" : "指定本轮发言人"}
+                  >
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <Composer mode={mode} busy={busy || items === null} onSend={send} />
             <div className="ngd-composer-hint">
               <span>
@@ -1201,9 +1312,9 @@ export default function HomePage() {
                     type="button"
                     className="ngd-lengthpill"
                     onClick={() => setScriptsOpen(true)}
-                    disabled={!sessionId || !displayMaster?.id || busy || items === null}
+                    disabled={!sessionId || !displayMaster?.id || busy || items === null || isGroupChat}
                     aria-haspopup="dialog"
-                    title="查看本卡声明的脚本，显式启用后在隔离沙箱中运行（仅影响当前会话变量）"
+                    title={isGroupChat ? "群聊暂不支持脚本沙箱（后续支持）；脚本仅单聊可用" : "查看本卡声明的脚本，显式启用后在隔离沙箱中运行（仅影响当前会话变量）"}
                   >
                     脚本
                   </button>
@@ -1396,7 +1507,15 @@ export default function HomePage() {
                   {sessions.slice(0, 5).map((s) => (
                     <div key={s.id} className={cx("ngd-sessionrow", s.id === sessionId && "is-on")}>
                       <button type="button" className="ngd-session-main" onClick={() => selectSession(s.id)} title={s.title}>
-                        <span className="ngd-session-title">{s.title}</span>
+                        <span className="ngd-session-title">
+                          {s.isGroup ? <Badge tint="aqua" className="ngd-session-groupbadge">群聊</Badge> : null}
+                          <span className="ngd-session-titletext">{s.title}</span>
+                        </span>
+                        {s.isGroup ? (
+                          <span className="ngd-session-groupnames">
+                            {(s.participants ?? []).map((p) => p.name).join(" / ")}
+                          </span>
+                        ) : null}
                         <span className="ngd-session-meta">{s.messageCount} 条 · {fmtDate(s.updatedAt)}</span>
                       </button>
                       <span className="ngd-session-actions">
@@ -1471,7 +1590,30 @@ export default function HomePage() {
         />
       ) : null}
 
-      <VariablePanel sessionId={sessionId} open={variablesOpen} onClose={() => setVariablesOpen(false)} />
+      <VariablePanel
+        sessionId={sessionId}
+        open={variablesOpen}
+        onClose={() => setVariablesOpen(false)}
+        participants={isGroupChat ? groupParticipants : undefined}
+        initialSpeakerId={isGroupChat ? groupSpeakerId : null}
+      />
+
+      <GroupChatDialog
+        open={groupDialogOpen}
+        onClose={() => setGroupDialogOpen(false)}
+        currentMaster={groupHost}
+        sessionId={sessionId}
+        onCreated={(newId) => { selectSession(newId); }}
+        onChanged={() => {
+          void refreshShell();
+          loadTimeline("chat", sessionRef.current);
+        }}
+        onDeleted={() => {
+          void refreshShell();
+          const fallback = sessions.find((s) => s.id !== sessionId && !s.isGroup)?.id ?? null;
+          loadTimeline("chat", fallback);
+        }}
+      />
 
       <SandboxPanel
         masterId={displayMaster?.id ?? activeChatMasterId ?? null}

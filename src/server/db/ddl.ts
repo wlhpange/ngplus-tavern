@@ -144,6 +144,16 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
   vars_revision INTEGER NOT NULL DEFAULT 0
 );
 
+-- P2-5 多角色群聊参与者（仅群聊会话有行；position 决定轮转顺序，host=0）
+CREATE TABLE IF NOT EXISTS chat_group_participants (
+  session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  master_id TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (session_id, master_id)
+);
+
 CREATE TABLE IF NOT EXISTS titles (
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
@@ -262,11 +272,13 @@ CREATE TABLE IF NOT EXISTS worldbook_session_state (
 CREATE TABLE IF NOT EXISTS chat_session_variables (
   session_id TEXT NOT NULL,
   user_id TEXT NOT NULL,
+  -- P2-5 群聊发言者作用域；单聊恒为 ''（旧表由 applyMigrations 无损重建）
+  scope_master_id TEXT NOT NULL DEFAULT '',
   field_key TEXT NOT NULL,
   value TEXT NOT NULL DEFAULT '',
   source TEXT NOT NULL DEFAULT 'snapshot',
   updated_at INTEGER NOT NULL,
-  PRIMARY KEY (session_id, field_key)
+  PRIMARY KEY (session_id, scope_master_id, field_key)
 );
 
 CREATE TABLE IF NOT EXISTS master_affinity (
@@ -316,6 +328,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_master_world_books_unique ON master_world_
 CREATE INDEX IF NOT EXISTS idx_master_world_books_master ON master_world_books(user_id, master_id);
 CREATE INDEX IF NOT EXISTS idx_worldbook_session_state_user_session ON worldbook_session_state(user_id, session_id);
 CREATE INDEX IF NOT EXISTS idx_chat_session_variables_user_session ON chat_session_variables(user_id, session_id);
+CREATE INDEX IF NOT EXISTS idx_chat_group_participants_user_session ON chat_group_participants(user_id, session_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_master_affinity_unique ON master_affinity(user_id, master_id);
 CREATE INDEX IF NOT EXISTS idx_master_dark_images_master ON master_dark_images(user_id, master_id, created_at);
 

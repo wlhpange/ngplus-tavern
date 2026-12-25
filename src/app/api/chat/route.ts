@@ -76,6 +76,7 @@ export async function POST(req: NextRequest) {
   let action: string | undefined;
   let sessionId: string | undefined;
   let replyLengthTierInput: unknown;
+  let speakerId: string | undefined;
   try {
     const body = (await req.json()) as {
       message?: unknown;
@@ -83,12 +84,15 @@ export async function POST(req: NextRequest) {
       action?: unknown;
       sessionId?: unknown;
       replyLengthTier?: unknown;
+      speakerId?: unknown;
     };
     message = typeof body.message === "string" ? body.message.trim() : "";
     mode = parseMode(body.mode);
     action = typeof body.action === "string" ? body.action : undefined;
     sessionId = typeof body.sessionId === "string" ? body.sessionId : undefined;
     replyLengthTierInput = body.replyLengthTier;
+    const rawSpeaker = typeof body.speakerId === "string" ? body.speakerId.trim() : "";
+    speakerId = rawSpeaker || undefined;
   } catch {
     return NextResponse.json({ error: "请求体不是合法 JSON" }, { status: 400 });
   }
@@ -121,6 +125,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "还没有会长，先去选一位" }, { status: 400 });
     }
     chatSessionId = sid;
+  }
+
+  // P2-5 显式发言人：必须在 markPending / LLM 之前校验；群聊=参与者，单聊=会话 host。
+  if (mode === "chat" && chatSessionId && speakerId !== undefined) {
+    const chatSession = getSession(db, userId, chatSessionId);
+    const allowed = chatSession?.isGroup
+      ? chatSession.participants.some((p) => p.masterId === speakerId)
+      : chatSession?.masterId === speakerId;
+    if (!allowed) return NextResponse.json({ error: "未知发言人" }, { status: 400 });
   }
 
   // 酒馆回复字数档位：请求携带优先（每次发送即时生效），否则用会话保存的档位。
@@ -157,6 +170,7 @@ export async function POST(req: NextRequest) {
             model: modelFromDb(db),
             onEvent: send,
             replyLengthTier: replyLengthTier ?? DEFAULT_REPLY_LENGTH_TIER,
+            ...(speakerId !== undefined ? { speakerId } : {}),
           });
           send({
             type: "done",
@@ -165,6 +179,8 @@ export async function POST(req: NextRequest) {
             reply: result.replyText,
             userMessageId: result.userMessageId,
             masterMessageId: result.masterMessageId,
+            speakerId: result.speakerId,
+            speakerName: result.speakerName,
           });
         } else {
           const result = await runConversation(db, userId, message, {

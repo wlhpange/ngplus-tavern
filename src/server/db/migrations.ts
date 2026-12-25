@@ -60,6 +60,9 @@ export function applyMigrations(sqlite: Database.Database): void {
       sqlite.exec(m.ddl);
     }
   }
+  // P2-5 变量作用域：旧表 PK(session_id, field_key) 无 scope_master_id。
+  // 必须幂等无损：重建表 + 旧行填 scope=''；索引随后重建。
+  migrateChatSessionVariablesScope(sqlite);
   // P0：mode 列建好后补索引（DDL 里不能建，老库建索引时该列还不存在）
   sqlite.exec(
     "CREATE INDEX IF NOT EXISTS idx_chat_log_user_mode_time ON chat_log(user_id, mode, created_at)",
@@ -380,5 +383,53 @@ function migrateWorldBooks(sqlite: Database.Database): void {
       ALTER TABLE world_book_entries_v2 RENAME TO world_book_entries;
       CREATE INDEX IF NOT EXISTS idx_world_book_entries_book ON world_book_entries(user_id, book_id);
     `);
+  }
+}
+
+/**
+ * P2-5：把 chat_session_variables 从 PK(session_id, field_key) 升级为
+ * PK(session_id, scope_master_id, field_key)。
+ * - 已存在 scope_master_id → no-op（幂等）；
+ * - 旧表整表重建（事务内），旧行 scope_master_id 填 ''（单聊 scope），一行不丢；
+ * - 重建会带走索引，随后按名重建 (user_id, session_id)。
+ */
+function migrateChatSessionVariablesScope(sqlite: Database.Database): void {
+  const cols = sqlite
+    .prepare("PRAGMA table_info(chat_session_variables)")
+    .all() as { name: string }[];
+  if (cols.length === 0) return; // 表尚未建（正常由 DDL 建）
+  if (cols.some((c) => c.name === "scope_master_id")) return;
+
+  sqlite.exec("BEGIN");
+  try {
+    sqlite.exec(`
+      DROP TABLE IF EXISTS chat_session_variables_scope_v2;
+      CREATE TABLE chat_session_variables_scope_v2 (
+        session_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        scope_master_id TEXT NOT NULL DEFAULT '',
+        field_key TEXT NOT NULL,
+        value TEXT NOT NULL DEFAULT '',
+        source TEXT NOT NULL DEFAULT 'snapshot',
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (session_id, scope_master_id, field_key)
+      );
+      INSERT INTO chat_session_variables_scope_v2
+        (session_id, user_id, scope_master_id, field_key, value, source, updated_at)
+      SELECT session_id, user_id, '', field_key, value, source, updated_at
+      FROM chat_session_variables;
+      DROP TABLE chat_session_variables;
+      ALTER TABLE chat_session_variables_scope_v2 RENAME TO chat_session_variables;
+      CREATE INDEX IF NOT EXISTS idx_chat_session_variables_user_session
+        ON chat_session_variables(user_id, session_id);
+    `);
+    sqlite.exec("COMMIT");
+  } catch (e) {
+    try {
+      sqlite.exec("ROLLBACK");
+    } catch {
+      // ignore rollback errors
+    }
+    throw e;
   }
 }

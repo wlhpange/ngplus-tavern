@@ -2,9 +2,16 @@
  * 酒馆（SillyTavern）角色卡支持度静态分析。
  *
  * 导入预览时，把卡片里「当前版本直接用不了 / 只能用一部分」的特性静态列出来，
- * 让用户确认导入之前就有预期。这里只做字符串 / 正则检查：不执行卡内任何内容，
- * 不依赖 Node 或 React，和卡片的原始 JSON 形态（V1 平铺 / V2、V3 的 data）解耦。
+ * 让用户确认导入之前就有预期。这里只做静态分析（字符串 / 正则，并复用 scopedCss
+ * 等纯函数解析）：不执行卡内任何内容，不依赖 Node 或 React，和卡片的原始 JSON
+ * 形态（V1 平铺 / V2、V3 的 data）解耦。
  */
+
+import { extractCardScripts } from "./cardScripts";
+import { splitTavernFrameBlocks } from "./iframeSandbox";
+import { ALLOWED_PROPERTIES, sanitizeStyleValue } from "./inlineStyle";
+import { extractStyleBlocks, makeScopedCss } from "./scopedCss";
+import { isReservedVariableKey } from "./variables";
 
 export type CardSupportSeverity = "partial" | "unsupported";
 
@@ -71,18 +78,17 @@ const STATE_PLACEHOLDER_RE =
 const JS_TOKEN_RE =
   /tavern[_ -]?helper|js[_ -]?slash[_ -]?runner|(?<![a-z0-9])mvu(?![a-z0-9])|updatevariable|statusplaceholderimpl/i;
 
-/** 与 inlineStyle.ts 白名单不一致的常见声明属性（vendor 前缀会先剥掉）。 */
-const REJECTED_CSS_PROPERTIES = new Set<string>([
-  "z-index",
-  "transform",
-  "animation",
-  "transition",
-  "filter",
-  "background-image",
+/** P2-2：只有 extensions 里的这些声明键（及 tavern_helper.scripts）走隔离脚本沙箱。 */
+const SUPPORTED_SCRIPT_CONTAINER_KEYS = new Set<string>([
+  "TavernHelper_characterScripts",
+  "TavernHelper_globalScripts",
+  "tavern_helper_scripts",
+  "character_scripts",
+  "scripts",
 ]);
 
-const POSITION_VALUE_RE = /\b(?:absolute|fixed|sticky)\b/i;
-const BAD_CSS_FUNCTION_RE = /(?:var|url)\s*\(/i;
+/** P2-1：自动注册会话变量的合法 key 形状（与 variables.ts 的发现规则一致）。 */
+const CUSTOM_VARIABLE_KEY_RE = /^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/;
 
 function isDict(value: unknown): value is Dict {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -214,10 +220,27 @@ function regexScriptCount(data: Dict, raw: Dict): number {
   return 0;
 }
 
-function scanJsExtensions(data: Dict, raw: Dict): { count: number; examples: string[] } {
+function scanJsExtensions(data: Dict, raw: Dict): {
+  count: number;
+  examples: string[];
+  hasSupportedScripts: boolean;
+} {
   const bag = new ExampleBag();
   const seen = new WeakSet<object>();
   let count = 0;
+
+  let hasSupportedScripts = false;
+  try {
+    hasSupportedScripts = extractCardScripts(raw).length > 0;
+  } catch {
+    hasSupportedScripts = false;
+  }
+
+  // 只有 data.extensions / raw.extensions 里的声明键才算「受支持的脚本键」；
+  // 嵌套在别的对象里的同名 key 仍按普通 JS 扩展处理。
+  const extensionObjects = new Set<object>();
+  if (isDict(data.extensions)) extensionObjects.add(data.extensions);
+  if (raw !== data && isDict(raw.extensions)) extensionObjects.add(raw.extensions);
 
   const visit = (value: unknown, depth: number): void => {
     if (depth > 30) return;
@@ -237,7 +260,30 @@ function scanJsExtensions(data: Dict, raw: Dict): { count: number; examples: str
       for (const item of value) visit(item, depth + 1);
       return;
     }
+    const inExtensions = extensionObjects.has(value);
     for (const [key, child] of Object.entries(value as Dict)) {
+      // 受支持的脚本声明容器整块跳过：里面的代码是否含 MVU/TavernHelper 字样
+      // 不应再算成「未知脚本扩展」。是否真的可执行由用户逐个显式开启决定。
+      if (inExtensions && SUPPORTED_SCRIPT_CONTAINER_KEYS.has(key)) continue;
+      if (
+        inExtensions &&
+        key === "tavern_helper" &&
+        isDict(child) &&
+        child.scripts !== undefined
+      ) {
+        // extensions.tavern_helper.scripts 是受支持声明路径；tavern_helper 这个
+        // 命名空间本身不再算未知，仍检查它的其它子键。
+        for (const [helperKey, helperChild] of Object.entries(child)) {
+          if (helperKey === "scripts") continue;
+          if (JS_TOKEN_RE.test(helperKey)) {
+            count += 1;
+            bag.add(helperKey);
+          } else {
+            visit(helperChild, depth + 1);
+          }
+        }
+        continue;
+      }
       if (JS_TOKEN_RE.test(key)) {
         count += 1;
         bag.add(key);
@@ -252,7 +298,7 @@ function scanJsExtensions(data: Dict, raw: Dict): { count: number; examples: str
   if (raw !== data && raw.extensions !== undefined && !sameSerialized(data.extensions, raw.extensions)) {
     visit(raw.extensions, 0);
   }
-  return { count, examples: bag.list };
+  return { count, examples: bag.list, hasSupportedScripts };
 }
 
 function scanActiveHtml(segments: string[]): { count: number; examples: string[] } {
@@ -267,55 +313,143 @@ function scanActiveHtml(segments: string[]): { count: number; examples: string[]
       bag.add(text.slice(match.index, match.index + MAX_EXAMPLE_CHARS));
       if (match[0].length === 0) re.lastIndex += 1;
     }
+
+    // 普通内联事件属性（onclick / onerror / onload …）也属于可执行 HTML，
+    // 不因为有了 tavern-frame 围栏沙箱就声称通用 JS HTML 已受支持。
+    const tagRe = /<[A-Za-z][^<>]*>/g;
+    let tagMatch: RegExpExecArray | null;
+    while ((tagMatch = tagRe.exec(text)) !== null) {
+      const tag = tagMatch[0];
+      const eventRe = /[\s"'/]on[a-z][a-z0-9_-]*\s*=/gi;
+      let eventMatch: RegExpExecArray | null;
+      while ((eventMatch = eventRe.exec(tag)) !== null) {
+        count += 1;
+        const start = tagMatch.index + eventMatch.index;
+        bag.add(text.slice(start, start + MAX_EXAMPLE_CHARS));
+      }
+    }
   }
   return { count, examples: bag.list };
 }
 
-function isRejectedCssProperty(property: string): boolean {
-  if (REJECTED_CSS_PROPERTIES.has(property)) return true;
-  return property.startsWith("animation-") || property.startsWith("transition-");
+const CSS_SCAN_SCOPE_ID = "twfeature0";
+
+/** 与 inlineStyle 的 splitDeclarations 同规则：忽略引号/括号里的分号。 */
+function splitCssDeclarations(style: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let quote: string | null = null;
+  let depth = 0;
+  for (let index = 0; index < style.length; index += 1) {
+    const char = style[index];
+    if (quote) {
+      if (char === quote) quote = null;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      continue;
+    }
+    if (char === "(") {
+      depth += 1;
+      continue;
+    }
+    if (char === ")") {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (char === ";" && depth === 0) {
+      parts.push(style.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(style.slice(start));
+  return parts;
 }
 
-function scanInlineCss(segments: string[]): { count: number; examples: string[] } {
+/** 内联 style 声明会不会被 inlineStyle 白名单（含值校验）丢弃。 */
+function isRejectedInlineDeclaration(declaration: string): boolean {
+  const colon = declaration.indexOf(":");
+  if (colon < 0) return false;
+  const property = declaration.slice(0, colon).trim().toLowerCase();
+  if (!property) return false;
+  if (!ALLOWED_PROPERTIES.has(property)) return true;
+  if (!/^[a-z][a-z-]*$/.test(property)) return true;
+  return sanitizeStyleValue(property, declaration.slice(colon + 1)) === null;
+}
+
+/** 展示给用户的危险 CSS 片段（不是解析器，只用于 examples）。 */
+function addCssDangerExamples(bag: ExampleBag, block: string): void {
+  const patterns: RegExp[] = [
+    /@import\b[^;{}]{0,80}/i,
+    /@font-face\b[^{]{0,80}/i,
+    /url\s*\([^)]{0,80}/i,
+    /expression\s*\([^)]{0,80}/i,
+    /position\s*:\s*(?:fixed|absolute|sticky)\b/i,
+    /!\s*important\b/i,
+  ];
+  for (const re of patterns) {
+    const match = re.exec(block);
+    if (match) bag.add(match[0]);
+  }
+}
+
+/**
+ * P2-4：普通 class / 安全内联 style / 安全 style 块由 scoped CSS 安全子集支持，
+ * 不再报 inline-css；只有真实会被过滤丢弃的危险声明 / at-rule / 选择器才计入。
+ * count = 被过滤的危险模式/位置数；hasScopedCss = 是否出现 class / style / style 块。
+ */
+function scanInlineCss(segments: string[]): {
+  count: number;
+  examples: string[];
+  hasScopedCss: boolean;
+} {
   const bag = new ExampleBag();
   let count = 0;
+  let hasScopedCss = false;
 
   for (const text of segments) {
-    const styleTags = /<style\b/gi;
+    let strippedText = text;
+    if (/<style\b/i.test(text)) {
+      const extracted = extractStyleBlocks(text);
+      strippedText = extracted.strippedText;
+      if (extracted.blocks.length > 0 || extracted.errors.length > 0) hasScopedCss = true;
+      for (const error of extracted.errors) {
+        count += 1;
+        bag.add(error);
+      }
+      for (const block of extracted.blocks) {
+        // 用真实 scoped CSS 过滤器决定是否有会被丢掉的东西，避免普通 style 块误报。
+        const scoped = makeScopedCss(block, CSS_SCAN_SCOPE_ID);
+        // `rule dropped: no safe declarations` 是声明被过滤后的结果，不是
+        // 独立危险位置；空规则 / 全被丢弃的规则不应重复计数或单独报 finding。
+        const errors = scoped.errors.filter(
+          (error) => error !== "rule dropped: no safe declarations",
+        );
+        if (errors.length === 0) continue;
+        count += errors.length;
+        addCssDangerExamples(bag, block);
+        for (const error of errors) bag.add(error);
+      }
+    }
+
+    if (/(?:^|[\s"'<>/])class\s*=/i.test(strippedText)) hasScopedCss = true;
+
+    const styleAttrs =
+      /(?:^|[\s"'<>/])style\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+))/gi;
     let match: RegExpExecArray | null;
-    while ((match = styleTags.exec(text)) !== null) {
-      count += 1;
-      bag.add(text.slice(match.index, match.index + MAX_EXAMPLE_CHARS));
-    }
-
-    const classAttrs = /\bclass\s*=/gi;
-    while ((match = classAttrs.exec(text)) !== null) {
-      count += 1;
-      bag.add(text.slice(match.index, match.index + 24));
-    }
-
-    const styleAttrs = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`]+))/gi;
-    while ((match = styleAttrs.exec(text)) !== null) {
+    while ((match = styleAttrs.exec(strippedText)) !== null) {
+      hasScopedCss = true;
       const style = match[1] ?? match[2] ?? match[3] ?? "";
-      for (const declaration of style.split(";")) {
-        const colon = declaration.indexOf(":");
-        if (colon < 0) continue;
-        const rawProperty = declaration.slice(0, colon).trim().toLowerCase();
-        if (!rawProperty) continue;
-        const property = rawProperty.replace(/^-(?:webkit|moz|ms|o)-/, "");
-        const value = declaration.slice(colon + 1).trim();
-        const rejected =
-          isRejectedCssProperty(property) ||
-          (property === "position" && POSITION_VALUE_RE.test(value)) ||
-          BAD_CSS_FUNCTION_RE.test(value);
-        if (!rejected) continue;
+      for (const declaration of splitCssDeclarations(style)) {
+        if (!isRejectedInlineDeclaration(declaration)) continue;
         count += 1;
         bag.add(declaration.trim());
       }
     }
   }
 
-  return { count, examples: bag.list };
+  return { count, examples: bag.list, hasScopedCss };
 }
 
 /** 宏名 head：`{{random::a,b}}` → random，`{{roll:1d6}}` → roll。 */
@@ -332,10 +466,12 @@ function scanUnknownMacros(segments: string[]): {
   count: number;
   examples: string[];
   hasTavernMacro: boolean;
+  hasCustomVariable: boolean;
 } {
   const bag = new ExampleBag();
   let count = 0;
   let hasTavernMacro = false;
+  let hasCustomVariable = false;
   for (const text of segments) {
     const re = /\{\{([^{}]*)\}\}/g;
     let match: RegExpExecArray | null;
@@ -349,11 +485,17 @@ function scanUnknownMacros(segments: string[]): {
         continue;
       }
       if (KNOWN_MACROS.has(head)) continue;
+      // P2-1：卡文本里合法的 {{key}} 会自动注册为自定义会话变量，
+      // 不再算未知宏。带参数 / 非法名 / 保留字（大写形态）仍按未知宏处理。
+      if (CUSTOM_VARIABLE_KEY_RE.test(name) && !isReservedVariableKey(name)) {
+        hasCustomVariable = true;
+        continue;
+      }
       count += 1;
       bag.add(macroDisplay(name));
     }
   }
-  return { count, examples: bag.list, hasTavernMacro };
+  return { count, examples: bag.list, hasTavernMacro, hasCustomVariable };
 }
 
 function scanWorldbookDynamic(book: Dict | null): { count: number; examples: string[] } {
@@ -435,15 +577,90 @@ function hasDepthPrompt(data: Dict, raw: Dict): boolean {
   return false;
 }
 
+/** data 顶层里已经映射 / 已单独处理，不算 unmapped 的 CC 字段。 */
+const KNOWN_CARD_DATA_FIELDS = new Set<string>([
+  ...TEXT_FIELDS,
+  "data",
+  "name",
+  "alternate_greetings",
+  "character_book",
+  "extensions",
+  "tags",
+  "creator",
+  "character_version",
+  "group_only_greetings",
+  "nickname",
+  "assets",
+  "creation_date",
+  "modification_date",
+  "spec",
+  "spec_version",
+  "chat",
+]);
+
 /**
- * 已支持特性顺序固定：HTML 状态栏 → 状态占位符 → mes_example → depth_prompt →
- * 世界书书级配置 → 动态世界书 → 正则脚本 → 酒馆常用宏 → 备选开场白 → system_prompt {{original}}。
+ * 未被提示词 / 渲染使用的 CC 字段：nickname、assets 与未识别的自定义顶层字段。
+ * group_only_greetings 现在由群聊首条开场白使用，不再算 unmapped。
+ */
+function collectUnmappedFields(data: Dict): string[] {
+  const out: string[] = [];
+  for (const field of ["nickname", "assets"]) {
+    if (nonEmptyField(data[field])) out.push(field);
+  }
+  const unknown: string[] = [];
+  let keys: string[] = [];
+  try {
+    keys = Object.keys(data);
+  } catch {
+    keys = [];
+  }
+  for (const key of keys) {
+    if (out.includes(key) || KNOWN_CARD_DATA_FIELDS.has(key)) continue;
+    if (nonEmptyField(data[key])) unknown.push(key);
+  }
+  unknown.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  out.push(...unknown);
+  return out;
+}
+
+/** P2-3：把 tavern-frame / tavern-iframe 围栏块从普通 HTML/CSS 扫描中整块剔除。 */
+function stripTavernFrames(text: string): { text: string; frames: number } {
+  if (!/tavern-(?:frame|iframe)/i.test(text)) return { text, frames: 0 };
+  try {
+    const split = splitTavernFrameBlocks(text);
+    let frames = 0;
+    const kept: string[] = [];
+    for (const segment of split.segments) {
+      if (segment.kind === "frame") frames += 1;
+      else if (segment.text) kept.push(segment.text);
+    }
+    if (frames === 0) return { text, frames: 0 };
+    return { text: kept.join("\n"), frames };
+  } catch {
+    return { text, frames: 0 };
+  }
+}
+
+interface SupportSignals {
+  hasTavernMacro: boolean;
+  hasCustomVariable: boolean;
+  hasScopedCss: boolean;
+  hasTavernFrame: boolean;
+  hasSupportedScripts: boolean;
+  hasGroupOnlyGreeting: boolean;
+}
+
+/**
+ * 已支持特性顺序固定：HTML 状态栏 → 状态占位符 → 自定义会话变量 → 作用域 CSS →
+ * 沙箱 iframe → mes_example → depth_prompt → 世界书书级配置 → 动态世界书 →
+ * 正则脚本 → 隔离脚本沙箱 → 酒馆常用宏 → 备选开场白 → 群聊专用开场白 →
+ * system_prompt {{original}}。
  */
 function detectSupported(
   data: Dict,
   raw: Dict,
   segments: string[],
-  hasTavernMacro: boolean,
+  signals: SupportSignals,
 ): string[] {
   const supported: string[] = [];
 
@@ -453,6 +670,9 @@ function detectSupported(
   if (segments.some((text) => STATE_PLACEHOLDER_RE.test(text))) {
     supported.push("状态占位符（6 个）");
   }
+  if (signals.hasCustomVariable) supported.push("自定义会话变量（自动注册）");
+  if (signals.hasScopedCss) supported.push("作用域自定义 CSS（class / style 安全子集）");
+  if (signals.hasTavernFrame) supported.push("沙箱 iframe 前端卡（tavern-frame 代码块）");
   if (typeof data.mes_example === "string" && data.mes_example.trim() !== "") {
     supported.push("mes_example 样例注入");
   }
@@ -463,8 +683,12 @@ function detectSupported(
     supported.push("动态世界书（probability / 分组 / sticky / cooldown / delay）");
   }
   if (regexScriptCount(data, raw) > 0) supported.push("正则脚本（声明式子集）");
-  if (hasTavernMacro) supported.push("酒馆常用宏（random / pick / roll / time 等）");
+  if (signals.hasSupportedScripts) {
+    supported.push("隔离脚本沙箱（需显式启用，受限协议）");
+  }
+  if (signals.hasTavernMacro) supported.push("酒馆常用宏（random / pick / roll / time 等）");
   if (nonEmptyField(data.alternate_greetings)) supported.push("备选开场白");
+  if (signals.hasGroupOnlyGreeting) supported.push("群聊专用开场白");
   if (typeof data.system_prompt === "string" && data.system_prompt.includes("{{original}}")) {
     supported.push("system_prompt {{original}}");
   }
@@ -484,6 +708,16 @@ export function analyzeCardSupport(rawCard: unknown): CardSupportReport {
     const findings: CardSupportFinding[] = [];
     const segments = collectTextSegments(data, rawCard);
 
+    // P2-3：tavern-frame / tavern-iframe 围栏块走沙箱 iframe，其源码不是普通 HTML，
+    // 不参与 active-html / CSS / EJS 等普通文本扫描。
+    const visibleSegments: string[] = [];
+    let tavernFrameCount = 0;
+    for (const segment of segments) {
+      const stripped = stripTavernFrames(segment);
+      tavernFrameCount += stripped.frames;
+      if (stripped.text.length > 0) visibleSegments.push(stripped.text);
+    }
+
     const js = scanJsExtensions(data, rawCard);
     if (js.count > 0) {
       findings.push({
@@ -491,44 +725,46 @@ export function analyzeCardSupport(rawCard: unknown): CardSupportReport {
         label: "酒馆助手 / MVU 等脚本扩展",
         severity: "unsupported",
         count: js.count,
-        detail: "依赖脚本运行的能力不会执行；HTML 仅按静态安全白名单渲染",
+        detail:
+          "仅显式声明且被用户逐个开启的脚本才会进入隔离 iframe + Worker 沙箱（受限协议，并非完整 MVU/TavernHelper API）；其余脚本扩展不会执行，HTML 仅按静态安全白名单渲染",
         examples: js.examples,
       });
     }
 
-    const html = scanActiveHtml(segments);
+    const html = scanActiveHtml(visibleSegments);
     if (html.count > 0) {
       findings.push({
         id: "active-html",
-        label: "可执行/内嵌 HTML（script / iframe）",
+        label: "可执行/内嵌 HTML（script / iframe / on* 事件属性）",
         severity: "unsupported",
         count: html.count,
-        detail: "这些标签连同内容会被安全过滤剥离，不会渲染或执行",
+        detail: "这些标签连同内容与内联事件属性（onclick / onerror 等）会被安全过滤剥离，不会渲染或执行",
         examples: html.examples,
       });
     }
 
-    const css = scanInlineCss(segments);
+    const css = scanInlineCss(visibleSegments);
     if (css.count > 0) {
       findings.push({
         id: "inline-css",
-        label: "超出白名单的 CSS（style 标签 / class / 定位动画等）",
+        label: "会被过滤的不安全 CSS（at-rule / 危险声明）",
         severity: "partial",
         count: css.count,
         detail:
-          "安全渲染只保留内联 style 白名单；style 标签、class 与定位/动画/外部 URL 等声明会被过滤，换主题或复杂布局的卡可能变样",
+          "作用域 CSS 只支持安全子集：@import、@font-face、url()、expression()、position:fixed、!important 及白名单外的声明 / 选择器会被过滤丢弃，部分样式可能不生效",
         examples: css.examples,
       });
     }
 
-    const macros = scanUnknownMacros(segments);
+    const macros = scanUnknownMacros(visibleSegments);
     if (macros.count > 0) {
       findings.push({
         id: "unknown-macros",
         label: "尚未支持的角色卡宏",
         severity: "partial",
         count: macros.count,
-        detail: "开场白/回复中未识别的宏会被清理；提示词中保留原文；random、pick、roll、time 等常用宏已支持，其余未注册宏暂不支持",
+        detail:
+          "开场白/回复中未识别的宏会被清理；提示词中保留原文；random、pick、roll、time 等常用宏与合法自定义会话变量已支持，其余未识别宏暂不支持",
         examples: macros.examples,
       });
     }
@@ -547,7 +783,7 @@ export function analyzeCardSupport(rawCard: unknown): CardSupportReport {
       });
     }
 
-    const ejs = countMatches(segments, "<%", "g");
+    const ejs = countMatches(visibleSegments, "<%", "g");
     if (ejs > 0) {
       findings.push({
         id: "ejs-template",
@@ -558,21 +794,30 @@ export function analyzeCardSupport(rawCard: unknown): CardSupportReport {
       });
     }
 
-    const unmappedFields = ["nickname", "assets", "group_only_greetings"].filter((field) =>
-      nonEmptyField(data[field]),
-    );
+    const unmappedFields = collectUnmappedFields(data);
     if (unmappedFields.length > 0) {
       findings.push({
         id: "unmapped-card-fields",
         label: "未参与提示词/渲染的 CC 字段",
         severity: "partial",
         count: unmappedFields.length,
-        detail: "这些字段已随原始卡/书级元数据原样存档，但不会进入提示词或界面渲染（如昵称/素材/群聊专用开场白）",
+        detail:
+          "这些字段已随原始卡/书级元数据原样存档，但不会进入提示词或界面渲染（如昵称、素材与未识别的自定义顶层字段）",
         examples: unmappedFields,
       });
     }
 
-    return { findings, supported: detectSupported(data, rawCard, segments, macros.hasTavernMacro) };
+    return {
+      findings,
+      supported: detectSupported(data, rawCard, visibleSegments, {
+        hasTavernMacro: macros.hasTavernMacro,
+        hasCustomVariable: macros.hasCustomVariable,
+        hasScopedCss: css.hasScopedCss,
+        hasTavernFrame: tavernFrameCount > 0,
+        hasSupportedScripts: js.hasSupportedScripts,
+        hasGroupOnlyGreeting: nonEmptyField(data.group_only_greetings),
+      }),
+    };
   } catch {
     return { findings: [], supported: [] };
   }
