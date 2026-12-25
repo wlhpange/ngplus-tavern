@@ -14,6 +14,7 @@ import {
   mergeStatusSnapshots,
   type StatusSnapshot,
 } from "../../lib/tavern/status";
+import type { VariableContext } from "../../lib/tavern/variables";
 
 /**
  * 酒馆状态栏的 DB 辅助：从 chat_log 快照历史、从 mes_example 取初始状态、
@@ -88,6 +89,8 @@ export function resolveGreetingText(
     userName?: string;
     snapshot?: StatusSnapshot;
     macroRuntime?: MacroRuntime;
+    /** P2-1：显式会话变量（输出侧填全部字段；不传时行为不变） */
+    variables?: VariableContext;
   } = {},
 ): string {
   const greeting = deriveGreeting(card, masterName, index);
@@ -102,5 +105,6 @@ export function resolveGreetingText(
     opts.userName,
     undefined,
     opts.macroRuntime,
+    opts.variables,
   );
 }

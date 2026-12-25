@@ -183,6 +183,8 @@ export const chatSessions = sqliteTable("chat_sessions", {
   archivedAt: integer("archived_at"),
   /** 酒馆回复字数档位：1=100–1000，2=1000–2000，3=2000–5000（见 src/lib/chatReplyLength.ts） */
   replyLengthTier: integer("reply_length_tier").notNull().default(2),
+  /** P2-1 显式会话变量：乐观并发版本号（每次成功写入 +1） */
+  varsRevision: integer("vars_revision").notNull().default(0),
 });
 
 /**
@@ -360,5 +362,26 @@ export const worldbookSessionState = sqliteTable(
   (t) => ({
     pk: primaryKey({ columns: [t.sessionId, t.entryId] }),
     userSessionIdx: index("idx_worldbook_session_state_user_session").on(t.userId, t.sessionId),
+  }),
+);
+
+/**
+ * P2-1 显式会话变量（按会话持久化）。
+ * 所有读写同时按 user_id + session_id 过滤；value 为空串时 builtin 走 fallback。
+ * source: snapshot（旧会话迁移/初始种子）| model（模型状态栏）| user（用户手动）
+ */
+export const chatSessionVariables = sqliteTable(
+  "chat_session_variables",
+  {
+    sessionId: text("session_id").notNull(),
+    userId: text("user_id").notNull(),
+    fieldKey: text("field_key").notNull(),
+    value: text("value").notNull().default(""),
+    source: text("source").notNull().default("snapshot"),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.sessionId, t.fieldKey] }),
+    userSessionIdx: index("idx_chat_session_variables_user_session").on(t.userId, t.sessionId),
   }),
 );

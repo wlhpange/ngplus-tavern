@@ -86,14 +86,14 @@ export function ReplyLengthControl({
             className="ngd-lengthpop-range"
             type="range"
             min={1}
-            max={3}
+            max={4}
             step={1}
             value={tier}
             disabled={disabled}
             onChange={(e) => onChange(Number(e.target.value) as ReplyLengthTier)}
             aria-label="本轮会长回复字数档位"
             aria-valuemin={1}
-            aria-valuemax={3}
+            aria-valuemax={4}
             aria-valuenow={tier}
             aria-valuetext={spec.label + " " + spec.name + " " + spec.rangeText}
           />

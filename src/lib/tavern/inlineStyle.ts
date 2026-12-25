@@ -6,7 +6,7 @@
  * 纯函数、无 DOM 依赖，可同时在服务端渲染与客户端使用。
  */
 
-const ALLOWED_PROPERTIES = new Set<string>([
+export const ALLOWED_PROPERTIES = new Set<string>([
   "color",
   "background",
   "background-color",
@@ -186,7 +186,7 @@ const LIST_STYLE_TYPE_KEYWORDS = new Set<string>([
 ]);
 
 /** 仅放行不会加载外部资源、也不会读取/写入 CSS 变量或宿主环境的 CSS 函数 */
-const SAFE_FUNCTIONS = new Set<string>([
+export const SAFE_FUNCTIONS = new Set<string>([
   "rgb",
   "rgba",
   "hsl",
@@ -209,7 +209,7 @@ const SAFE_FUNCTIONS = new Set<string>([
   "clamp",
 ]);
 
-const MAX_VALUE_LENGTH = 300;
+export const MAX_VALUE_LENGTH = 300;
 
 /** 控制字符、换行、Unicode 行/段分隔符：一律视为危险值 */
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
@@ -271,7 +271,7 @@ function splitDeclarations(style: string): string[] {
 }
 
 /** 检查引号/括号闭合，并确保所有函数调用都在安全函数白名单内 */
-function hasOnlySafeFunctions(value: string): boolean {
+function hasOnlySafeFunctions(value: string, allowVars = false): boolean {
   let quote: string | null = null;
   let depth = 0;
 
@@ -291,7 +291,9 @@ function hasOnlySafeFunctions(value: string): boolean {
         nameStart -= 1;
       }
       const functionName = value.slice(nameStart + 1, index).toLowerCase();
-      if (functionName && !SAFE_FUNCTIONS.has(functionName)) return false;
+      if (functionName && !SAFE_FUNCTIONS.has(functionName) && !(allowVars && functionName === "var")) {
+        return false;
+      }
       depth += 1;
       continue;
     }
@@ -334,6 +336,50 @@ function sanitizeListStyleType(value: string): string | null {
   return null;
 }
 
+export interface StyleValueOptions {
+  /** 仅 scoped CSS 使用：放行 var()（引用在调用方已改写为作用域内变量名） */
+  allowVars?: boolean;
+}
+
+/**
+ * 校验并规范化单个声明的值（不检查属性是否在白名单内：caller 决定）。
+ * 默认行为与 inline style 完全一致；allowVars 只给 scoped CSS 的组件内变量引用使用。
+ */
+export function sanitizeStyleValue(
+  property: string,
+  rawValue: string,
+  options: StyleValueOptions = {},
+): string | null {
+  // 注意：先于 trim 检查，行尾换行/制表符等也视为危险值。
+  if (CONTROL_CHARS.test(rawValue)) return null;
+
+  const trimmedRawValue = rawValue.trim();
+  if (trimmedRawValue.length > MAX_VALUE_LENGTH) return null;
+  const value = trimmedRawValue.replace(/\s+/g, " ");
+  if (!value || value.length > MAX_VALUE_LENGTH) return null;
+  if (FORBIDDEN_VALUE_CHARS.test(value)) return null;
+
+  const compact = value.toLowerCase().replace(/\s+/g, "");
+  const dangerous = options.allowVars
+    ? DANGEROUS_COMPACT_TOKENS.filter((token) => token !== "var(")
+    : DANGEROUS_COMPACT_TOKENS;
+  if (dangerous.some((token) => compact.includes(token))) return null;
+  if (!hasOnlySafeFunctions(value, Boolean(options.allowVars))) return null;
+
+  switch (property) {
+    case "display":
+      return sanitizeKeywordValue(value, DISPLAY_KEYWORDS);
+    case "white-space":
+      return sanitizeKeywordValue(value, WHITE_SPACE_KEYWORDS);
+    case "cursor":
+      return sanitizeKeywordValue(value, CURSOR_KEYWORDS);
+    case "list-style-type":
+      return sanitizeListStyleType(value);
+    default:
+      return value;
+  }
+}
+
 /**
  * 清洗 style 字符串，返回规范化后的安全声明（prop: value 以 "; " 连接）。
  * 任一属性/值不合法就只丢弃该声明；没有合法声明时返回空串。
@@ -350,38 +396,7 @@ export function sanitizeInlineStyle(style: string): string {
     const property = declaration.slice(0, colon).trim().toLowerCase();
     if (!ALLOWED_PROPERTIES.has(property) || !PROPERTY_NAME.test(property)) continue;
 
-    const rawValue = declaration.slice(colon + 1);
-    // 注意：先于 trim 检查，行尾换行/制表符等也视为危险值。
-    if (CONTROL_CHARS.test(rawValue)) continue;
-
-    const trimmedRawValue = rawValue.trim();
-    if (trimmedRawValue.length > MAX_VALUE_LENGTH) continue;
-    const value = trimmedRawValue.replace(/\s+/g, " ");
-    if (!value || value.length > MAX_VALUE_LENGTH) continue;
-    if (FORBIDDEN_VALUE_CHARS.test(value)) continue;
-
-    const compact = value.toLowerCase().replace(/\s+/g, "");
-    if (DANGEROUS_COMPACT_TOKENS.some((token) => compact.includes(token))) continue;
-    if (!hasOnlySafeFunctions(value)) continue;
-
-    let normalized: string | null;
-    switch (property) {
-      case "display":
-        normalized = sanitizeKeywordValue(value, DISPLAY_KEYWORDS);
-        break;
-      case "white-space":
-        normalized = sanitizeKeywordValue(value, WHITE_SPACE_KEYWORDS);
-        break;
-      case "cursor":
-        normalized = sanitizeKeywordValue(value, CURSOR_KEYWORDS);
-        break;
-      case "list-style-type":
-        normalized = sanitizeListStyleType(value);
-        break;
-      default:
-        normalized = value;
-        break;
-    }
+    const normalized = sanitizeStyleValue(property, declaration.slice(colon + 1));
     if (normalized === null) continue;
 
     // 同名声明后者覆盖前者，保持第一次出现的顺序（与浏览器层叠结果一致）。

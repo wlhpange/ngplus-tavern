@@ -807,6 +807,8 @@ export default function Home({
   const hiddenCount = Math.max(0, allItems.length - visibleCount);
   const shownItems = hiddenCount > 0 ? allItems.slice(hiddenCount) : allItems;
   const rendered: React.ReactNode[] = [];
+  // 消息的 scoped CSS 种子：优先当前会长 id，退回聊天/会长名；再加 sender 区分接管者。
+  const messageScopeRoot = activeMasterId ?? "chat:" + masterName;
   let lastDay = "";
   let prevMasterSender: string | null = null;
   for (const it of shownItems) {
@@ -843,6 +845,7 @@ export default function Home({
           msg={msg}
           masterName={masterName}
           masterAvatar={masterAvatar}
+          scopeId={messageScopeRoot + ":" + (msg.sender || masterName)}
           mode={mode}
           imageEnabled={imageEnabled}
           sceneBusy={false}
@@ -868,6 +871,7 @@ export default function Home({
         msg={msg}
         masterName={masterName}
         masterAvatar={masterAvatar}
+        scopeId={messageScopeRoot + ":" + (msg.sender || masterName)}
         mode={mode}
         imageEnabled={imageEnabled}
         sceneBusy={sceneBusy === msg.id}
@@ -1167,7 +1171,7 @@ export default function Home({
               style={bubbleStyle}
             >
               {streamingReply ? (
-                <ChatText text={streamingReply} />
+                <ChatText text={streamingReply} scopeId={messageScopeRoot + ":" + masterName} />
               ) : (
                 <span className="vn-typing" style={{ color: "var(--accent)" }}>
                   <i />

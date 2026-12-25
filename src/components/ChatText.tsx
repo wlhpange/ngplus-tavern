@@ -9,20 +9,21 @@
  *
  * 安全：MarkdownBody 先由 rehype-raw 解析原始 HTML（含酒馆状态栏），再经
  * rehype-sanitize 白名单与内联 style 白名单过滤；不执行脚本、不加载任意 CSS URL。
+ * 卡内的 <style>/class 会被限制在本条消息的 data-tavern-scope 容器内（见 scopedCss.ts）。
  */
 
 import { Suspense, lazy, memo } from "react";
 
 const MarkdownBody = lazy(() => import("./MarkdownBody"));
 
-function ChatText({ text }: { text: string }) {
+function ChatText({ text, scopeId }: { text: string; scopeId?: string }) {
   // 宏兜底：服务端已替换 {{user}}/{{char}}，这里清掉任何残留的 {{...}}
   const clean = text.replace(/\{\{[^{}]*\}\}/g, "");
   return (
     <Suspense
       fallback={<span className="whitespace-pre-wrap break-words">{clean}</span>}
     >
-      <MarkdownBody text={clean} />
+      <MarkdownBody text={clean} scopeId={scopeId} />
     </Suspense>
   );
 }

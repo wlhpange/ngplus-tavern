@@ -24,10 +24,19 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import type { Options as SanitizeOptions } from "rehype-sanitize";
 import { sanitizeInlineStyle } from "@/lib/tavern/inlineStyle";
+import {
+  extractStyleBlocks,
+  hashScopeKey,
+  makeScopedCss,
+  rewriteClassValue,
+  SCOPED_CLASS_NAME_PATTERN,
+} from "@/lib/tavern/scopedCss";
 
 /** 只允许状态栏命名空间下的 id，防止 DOM clobbering（如 id="body" / id="forms"） */
 const STCI_ID_PATTERN = /^stci_[a-zA-Z0-9_-]+$/;
 const STCI_ID_ATTR: [string, RegExp] = ["id", STCI_ID_PATTERN];
+/** 只放行带 scope 前缀的 class（由 rehypeScopeClassNames 改写生成），宿主 Tailwind 类不命中 */
+const SCOPED_CLASS_ATTR: [string, RegExp] = ["className", SCOPED_CLASS_NAME_PATTERN];
 
 /** 默认白名单是 GitHub 风格；状态栏还需要这些纯展示标签（不包含任何可执行/嵌入标签） */
 const EXTRA_TAG_NAMES = [
@@ -87,8 +96,9 @@ const SCHEMA: SanitizeOptions = {
   clobber: (defaultSchema.clobber ?? []).filter((name) => name !== "id"),
   required: {},
   attributes: {
-    // 全局只放行展示/无障碍基础属性和经过白名单过滤的 style；不包含 className / on* / srcdoc。
-    "*": ["style", "title", "lang", "dir", STCI_ID_ATTR],
+    // 全局只放行展示/无障碍基础属性、经过白名单过滤的 style，以及 scoped 前缀的 className；
+    // 不包含 on* / srcdoc，也不放行未加 scope 前缀的任意 class。
+    "*": ["style", "title", "lang", "dir", STCI_ID_ATTR, SCOPED_CLASS_ATTR],
     a: [
       "href",
       "title",
@@ -156,6 +166,38 @@ function sanitizeTreeStyles(node: unknown): void {
 function rehypeSafeInlineStyles() {
   return (tree: unknown): void => {
     sanitizeTreeStyles(tree);
+  };
+}
+
+/**
+ * rehype-raw 之后、rehype-sanitize 之前：把 hast 元素的 className 用
+ * rewriteClassValue 改写成 tw-<scopeId>-<name>（只保留合法 class token）。
+ * sanitize schema 仍只放行这个前缀模式的 className，其它 class 会被剥掉。
+ */
+function rewriteTreeClassNames(node: unknown, scopeId: string): void {
+  if (!node || typeof node !== "object") return;
+  const current = node as MutableHastNode;
+  const properties = current.properties;
+  if (properties && Object.prototype.hasOwnProperty.call(properties, "className")) {
+    const raw = properties.className;
+    let joined = "";
+    if (Array.isArray(raw)) {
+      joined = raw.filter((part): part is string => typeof part === "string").join(" ");
+    } else if (typeof raw === "string") {
+      joined = raw;
+    }
+    const rewritten = rewriteClassValue(joined, scopeId);
+    if (rewritten) properties.className = rewritten.split(" ");
+    else delete properties.className;
+  }
+  if (Array.isArray(current.children)) {
+    for (const child of current.children) rewriteTreeClassNames(child, scopeId);
+  }
+}
+
+function rehypeScopeClassNames(scopeId: string) {
+  return (tree: unknown): void => {
+    rewriteTreeClassNames(tree, scopeId);
   };
 }
 
@@ -243,12 +285,36 @@ function splitTableCellProps<P extends { node?: unknown; children?: React.ReactN
 
 const IMG_CLASS = "my-1 max-w-full rounded-btn border border-border";
 
-function MarkdownBody({ text }: { text: string }) {
+function MarkdownBody({ text, scopeId }: { text: string; scopeId?: string }) {
+  const { strippedText, blocks } = React.useMemo(() => extractStyleBlocks(text), [text]);
+  // 同输入 SSR/客户端稳定：传入 scopeId 用其哈希，否则按去掉 style 后的正文 + CSS 哈希。
+  const scope = React.useMemo(() => {
+    const seed = typeof scopeId === "string" && scopeId.length > 0
+      ? scopeId
+      : strippedText + "\u0000" + blocks.join("\u0000");
+    return hashScopeKey(seed);
+  }, [scopeId, strippedText, blocks]);
+  const scopedCss = React.useMemo(() => {
+    if (blocks.length === 0) return "";
+    const chunks: string[] = [];
+    for (const block of blocks) {
+      const result = makeScopedCss(block, scope);
+      if (result.css) chunks.push(result.css);
+    }
+    return chunks.join("\n");
+  }, [blocks, scope]);
+
   return (
-    <div className="chat-md break-words">
+    <div className="chat-md break-words" data-tavern-scope={scope}>
+      {scopedCss ? <style>{scopedCss}</style> : null}
       <Markdown
-        remarkPlugins={[remarkGfm, [remarkRecoverStciHtml, text]]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, SCHEMA], rehypeSafeInlineStyles]}
+        remarkPlugins={[remarkGfm, [remarkRecoverStciHtml, strippedText]]}
+        rehypePlugins={[
+          rehypeRaw,
+          [rehypeScopeClassNames, scope],
+          [rehypeSanitize, SCHEMA],
+          rehypeSafeInlineStyles,
+        ]}
         components={{
           a: (props) => {
             const { children, ...rest } = withoutNode(props);
@@ -427,7 +493,7 @@ function MarkdownBody({ text }: { text: string }) {
           },
         }}
       >
-        {text}
+        {strippedText}
       </Markdown>
     </div>
   );

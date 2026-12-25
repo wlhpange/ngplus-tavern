@@ -139,7 +139,9 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   archived_at INTEGER,
-  reply_length_tier INTEGER NOT NULL DEFAULT 2
+  reply_length_tier INTEGER NOT NULL DEFAULT 2,
+  -- P2-1 显式会话变量乐观并发版本号（每次成功写入 +1）
+  vars_revision INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS titles (
@@ -255,6 +257,18 @@ CREATE TABLE IF NOT EXISTS worldbook_session_state (
   PRIMARY KEY (session_id, entry_id)
 );
 
+-- P2-1 显式会话变量（按 user_id + session_id 隔离）。
+-- source: snapshot（迁移/初始种子）| model（模型状态栏）| user（用户手动）
+CREATE TABLE IF NOT EXISTS chat_session_variables (
+  session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  field_key TEXT NOT NULL,
+  value TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'snapshot',
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (session_id, field_key)
+);
+
 CREATE TABLE IF NOT EXISTS master_affinity (
   -- P11 亲密度改为「每会长一份」：只由任务页的送礼推进，换会长不清零、切回恢复
   id TEXT PRIMARY KEY,
@@ -301,6 +315,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_events_day ON daily_events(user_id, 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_master_world_books_unique ON master_world_books(master_id, book_id);
 CREATE INDEX IF NOT EXISTS idx_master_world_books_master ON master_world_books(user_id, master_id);
 CREATE INDEX IF NOT EXISTS idx_worldbook_session_state_user_session ON worldbook_session_state(user_id, session_id);
+CREATE INDEX IF NOT EXISTS idx_chat_session_variables_user_session ON chat_session_variables(user_id, session_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_master_affinity_unique ON master_affinity(user_id, master_id);
 CREATE INDEX IF NOT EXISTS idx_master_dark_images_master ON master_dark_images(user_id, master_id, created_at);
 `;

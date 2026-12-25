@@ -56,6 +56,7 @@ import {
 import { DarkSceneGalleryModal } from "./DarkSceneGallery";
 import { ImageRequestModal } from "./ImageRequestModal";
 import { ReplyLengthControl, ReplyOptionsPanel } from "./ReplyControls";
+import VariablePanel from "./VariablePanel";
 
 const MODE_KEY = "ngplus.chat.mode";
 const PORTRAIT_SIDE_KEY = "ngplus.portrait.side";
@@ -109,6 +110,7 @@ export default function HomePage() {
   const [sessions, setSessions] = useState<ChatSessionSummary[]>([]);
   const [greeting, setGreeting] = useState<{ greetings: string[]; currentIndex: number } | null>(null);
   const [replyLengthTier, setReplyLengthTier] = useState<ReplyLengthTier>(DEFAULT_REPLY_LENGTH_TIER);
+  const [variablesOpen, setVariablesOpen] = useState(false);
   const [replyOptions, setReplyOptions] = useState<{ forMessageId: string; options: ReplyOption[] } | null>(null);
   const [replyOptionsLoading, setReplyOptionsLoading] = useState(false);
   const [replyOptionsError, setReplyOptionsError] = useState<string | null>(null);
@@ -977,12 +979,17 @@ export default function HomePage() {
       listNodes.push(<DayDivider key={"day-" + dk} ts={ts} />);
     }
     if (it.type === "message") {
+      const message = it.message;
+      const messageScopeId = displayMaster?.id
+        ? "master:" + displayMaster.id + ":" + (message.sender || (message.role === "user" ? "user" : masterName))
+        : undefined;
       listNodes.push(
         <MessageRow
           key={itemKey(it)}
-          message={it.message}
+          message={message}
           avatarURL={normalURL}
           masterName={masterName}
+          scopeId={messageScopeId}
           onDelete={handleDeleteMessage}
         />,
       );
@@ -1177,12 +1184,24 @@ export default function HomePage() {
                   : "所有数值都由协会账本结算"}
               </span>
               {mode === "chat" ? (
-                <ReplyLengthControl
-                  key={sessionId ?? "chat"}
-                  tier={replyLengthTier}
-                  onChange={handleReplyLengthTierChange}
-                  disabled={busy || items === null}
-                />
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="ngd-lengthpill"
+                    onClick={() => setVariablesOpen(true)}
+                    disabled={!sessionId || busy || items === null}
+                    aria-haspopup="dialog"
+                    title="查看或编辑本会话变量（只影响这段对话）"
+                  >
+                    变量
+                  </button>
+                  <ReplyLengthControl
+                    key={sessionId ?? "chat"}
+                    tier={replyLengthTier}
+                    onChange={handleReplyLengthTierChange}
+                    disabled={busy || items === null}
+                  />
+                </span>
               ) : (
                 <span>Enter 发送 · Shift+Enter 换行 · 会长由 AI 扮演</span>
               )}
@@ -1439,6 +1458,8 @@ export default function HomePage() {
           onSubmit={(edits) => void submitImageRequest(edits)}
         />
       ) : null}
+
+      <VariablePanel sessionId={sessionId} open={variablesOpen} onClose={() => setVariablesOpen(false)} />
 
       {darkGalleryOpen && useAlt && darkMasterId ? (
         <DarkSceneGalleryModal

@@ -1,6 +1,7 @@
 import type { CharacterSummary } from "../character";
-import type { ReplyLengthTier } from "@/lib/chatReplyLength";
+import { isUnlimitedReplyLength, type ReplyLengthTier } from "@/lib/chatReplyLength";
 import { fillStatusPlaceholders, type StatusSnapshot } from "@/lib/tavern/status";
+import { fillVariablePlaceholders, type VariableContext } from "@/lib/tavern/variables";
 import { expandTavernMacros, type MacroRuntime } from "@/lib/tavern/macros";
 
 export type { MacroRuntime } from "@/lib/tavern/macros";
@@ -277,10 +278,11 @@ export function buildExampleDialogueLayer(
   masterName: string,
   userName?: string,
   macroRuntime?: MacroRuntime,
+  variables?: VariableContext,
 ): string {
   return buildExampleDialogueLayerWith(
     persona,
-    createChatMacroExpander(masterName, userName, macroRuntime),
+    createChatMacroExpander(masterName, userName, macroRuntime, variables),
   );
 }
 
@@ -440,10 +442,12 @@ export interface ChatPromptContext {
   userPersona?: string;
   /** 冒险者名字（{{user}} 宏替换用；不填则保留宏原样） */
   userName?: string;
-  /** 酒馆回复字数档位（1–3）；提供时由末尾硬性字数规则接管旧 2k~5k 建议 */
+  /** 酒馆回复字数档位（1–4）；1–3 由末尾硬性字数规则接管旧 2k~5k 建议，4=不限制（中性表述） */
   replyLengthTier?: ReplyLengthTier;
   /** P1-4 酒馆常用宏（random/pick/roll/time/date/weekday/newline）的注入运行时 */
   macroRuntime?: MacroRuntime;
+  /** P2-1 显式会话变量：提示词侧只替换 custom 字段，builtin 占位符保持模板 */
+  variables?: VariableContext;
 }
 
 /**
@@ -469,8 +473,13 @@ export function expandPromptMacros(
   charName: string,
   userName?: string,
   runtime?: MacroRuntime,
+  variables?: VariableContext,
 ): string {
-  return expandTavernMacros(expandCardMacros(text, charName, userName), runtime);
+  const expanded = expandTavernMacros(expandCardMacros(text, charName, userName), runtime);
+  if (!variables) return expanded;
+  return fillVariablePlaceholders(expanded, variables.values, variables.fields, {
+    onlyCustom: true,
+  });
 }
 
 /**
@@ -485,10 +494,17 @@ export function expandReplyMacros(
   userName?: string,
   status?: StatusSnapshot | null,
   macroRuntime?: MacroRuntime,
+  variables?: VariableContext,
 ): string {
   const expanded = expandCardMacros(text, charName, userName);
   const withTavern = expandTavernMacros(expanded, macroRuntime);
-  return fillStatusPlaceholders(withTavern, status).replace(/\{\{[^{}]*\}\}/g, "");
+  if (!variables) {
+    return fillStatusPlaceholders(withTavern, status).replace(/\{\{[^{}]*\}\}/g, "");
+  }
+  // P2-1：输出侧填所有变量（builtin + custom）→ status 兜底 → 清未知宏。
+  // 值在宏展开之后才代入，因此替换值不会被再次当作宏递归展开。
+  const withVariables = fillVariablePlaceholders(withTavern, variables.values, variables.fields);
+  return fillStatusPlaceholders(withVariables, status).replace(/\{\{[^{}]*\}\}/g, "");
 }
 
 /**
@@ -500,10 +516,21 @@ function createChatMacroExpander(
   masterName: string,
   userName?: string,
   runtime?: MacroRuntime,
+  variables?: VariableContext,
 ): MacroTextExpander {
   const cache = new Map<string, string>();
-  return (text: string) =>
-    expandTavernMacros(expandCardMacros(text, masterName, userName), runtime, cache);
+  return (text: string) => {
+    const withTavern = expandTavernMacros(
+      expandCardMacros(text, masterName, userName),
+      runtime,
+      cache,
+    );
+    if (!variables) return withTavern;
+    // P2-1：char/user + ST 宏之后再填自定义字段；builtin 占位符保持原模板。
+    return fillVariablePlaceholders(withTavern, variables.values, variables.fields, {
+      onlyCustom: true,
+    });
+  };
 }
 
 /** [聊天·角色层] 自由角色扮演的锚点；R18 开关打开时与解禁准则合并为同一层 */
@@ -571,9 +598,17 @@ export const R18_POST_RULES = [
 /**
  * 2026-12-20：启用回复字数档位时，去掉 R18 这段写死的 2k~5k 字数建议，
  * 改由 system prompt 最末尾的【本轮回复字数】硬性规则接管（避免前后冲突）。
+ * 第 4 档「不限制」不再追加硬性规则，也不能引用【本轮回复字数】，改为中性
+ * 的无限制表述（长短由剧情自然决定）。
  */
 export function buildR18PostRules(replyLengthTier?: ReplyLengthTier): string {
   if (!replyLengthTier) return R18_POST_RULES;
+  if (isUnlimitedReplyLength(replyLengthTier)) {
+    return R18_POST_RULES.replace(
+      /\n- In-character reply length[^\n]*/,
+      "\n- In-character reply length is unrestricted: follow the scene and dramatic rhythm naturally; replies may be short or very long as the story demands.",
+    );
+  }
   return R18_POST_RULES.replace(
     /\n- In-character reply length[^\n]*/,
     "\n- In-character reply length: follow the 【本轮回复字数】 rule appended at the end of this prompt.",
@@ -613,6 +648,7 @@ export function buildChatPrompt(ctx: ChatPromptContext): string {
     ctx.masterName,
     ctx.userName,
     ctx.macroRuntime,
+    ctx.variables,
   );
   return [
   buildCardSystemLayerWith(
@@ -632,7 +668,9 @@ export function buildChatPrompt(ctx: ChatPromptContext): string {
   buildExampleDialogueLayerWith(persona, expand),
   expand(buildMemoryLayer(ctx.memories)),
   expand(persona.post_history_instructions?.trim() ?? ""),
-  // Post-History / Jailbreak 位：R18 开启时在 PHI 之后追加附加规则（2k~5k 字）
+  // Post-History / Jailbreak 位：R18 开启时在 PHI 之后追加附加规则。
+  // 1–3 档改写为指向末尾硬性字数规则；4 档改为中性无限制表述（不引用规则）。
+  // 注：1–3 档的 buildReplyLengthRule 由 chatTurn 追加在 system 末尾；4 档不追加。
   ctx.adultContent === true
     ? expand(buildR18PostRules(ctx.replyLengthTier))
     : "",
@@ -648,13 +686,14 @@ export function buildCardSystemLayer(
   adult = false,
   userName?: string,
   macroRuntime?: MacroRuntime,
+  variables?: VariableContext,
 ): string {
   return buildCardSystemLayerWith(
     persona,
     masterName,
     adult,
     userName,
-    createChatMacroExpander(masterName, userName, macroRuntime),
+    createChatMacroExpander(masterName, userName, macroRuntime, variables),
   );
 }
 

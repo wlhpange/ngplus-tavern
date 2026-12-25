@@ -4,6 +4,7 @@ import type { Db } from "./db";
 import { chatSessions, chatLog, memory } from "./db/schema";
 import { deleteMemoriesForSessions } from "./memory";
 import { clearSessionWorldbookState } from "./tavern/worldbookRuntime";
+import { clearSessionVariables } from "./tavern/variableService";
 import { DEFAULT_REPLY_LENGTH_TIER, type ReplyLengthTier } from "../lib/chatReplyLength";
 
 /**
@@ -155,6 +156,8 @@ export function deleteSession(db: Db, userId: string, sessionId: string): boolea
   deleteMemoriesForSessions(db, userId, [sessionId]);
   // P1-2：会话没了，世界书动态状态也一起清掉（按 userId + sessionId 隔离）
   clearSessionWorldbookState(db, userId, sessionId);
+  // P2-1：显式会话变量同样随会话删除而清理
+  clearSessionVariables(db, userId, sessionId);
   return true;
 }
 
@@ -219,7 +222,11 @@ export function purgeMasterChatData(
     : 0;
 
   // P1-2：会长名下的会话全部删除 → 逐会话清空世界书动态状态（userId + sessionId 隔离）
-  for (const sessionId of sessionIds) clearSessionWorldbookState(db, userId, sessionId);
+  for (const sessionId of sessionIds) {
+    clearSessionWorldbookState(db, userId, sessionId);
+    // P2-1：逐会话清空显式变量
+    clearSessionVariables(db, userId, sessionId);
+  }
 
   const memoryCond = sessionIds.length
     ? or(eq(memory.masterId, masterId), inArray(memory.sessionId, sessionIds))

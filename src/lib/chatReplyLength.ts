@@ -1,23 +1,25 @@
 /** 酒馆（chat）回复字数档位：共享给前后端（纯常量/纯函数，不引入 server 依赖）。 */
 
-export type ReplyLengthTier = 1 | 2 | 3;
+export type ReplyLengthTier = 1 | 2 | 3 | 4;
 
 export interface ReplyLengthSpec {
   tier: ReplyLengthTier;
-  key: "short" | "medium" | "long";
-  /** 一档 / 二档 / 三档 */
+  key: "short" | "medium" | "long" | "unlimited";
+  /** 一档 / 二档 / 三档 / 四档 */
   label: string;
-  /** 轻聊 / 标准 / 长篇 */
+  /** 轻聊 / 标准 / 长篇 / 不限制 */
   name: string;
-  /** 展示用：100–1000 字 */
+  /** 展示用：100–1000 字 … / 不限字数 */
   rangeText: string;
   min: number;
   max: number;
   /** 给模型的目标区间（落在硬边界内，降低贴边概率） */
   targetMin: number;
   targetMax: number;
-  /** 该档位生成长回复的 maxOutputTokens 上限 */
-  maxOutputTokens: number;
+  /** 该档位生成长回复的 maxOutputTokens 上限；第 4 档为 null = 不传该字段、不设应用层输出上限 */
+  maxOutputTokens: number | null;
+  /** 是否不设字数上限（第 4 档）。true 时跳过全部字数校验/重试/截断 */
+  unlimited: boolean;
   hint: string;
 }
 
@@ -33,6 +35,7 @@ export const REPLY_LENGTH_TIERS: readonly ReplyLengthSpec[] = [
     targetMin: 300,
     targetMax: 800,
     maxOutputTokens: 2048,
+    unlimited: false,
     hint: "短一些，节奏轻快",
   },
   {
@@ -46,6 +49,7 @@ export const REPLY_LENGTH_TIERS: readonly ReplyLengthSpec[] = [
     targetMin: 1200,
     targetMax: 1800,
     maxOutputTokens: 4096,
+    unlimited: false,
     hint: "适中篇幅，日常长聊",
   },
   {
@@ -59,7 +63,22 @@ export const REPLY_LENGTH_TIERS: readonly ReplyLengthSpec[] = [
     targetMin: 2500,
     targetMax: 4200,
     maxOutputTokens: 8000,
+    unlimited: false,
     hint: "长场景 / 需要一次写很多",
+  },
+  {
+    tier: 4,
+    key: "unlimited",
+    label: "不限制",
+    name: "不限制",
+    rangeText: "不限字数",
+    min: 0,
+    max: Number.POSITIVE_INFINITY,
+    targetMin: 0,
+    targetMax: 0,
+    maxOutputTokens: null,
+    unlimited: true,
+    hint: "不设字数上限，长短由剧情自然决定",
   },
 ] as const;
 
@@ -69,10 +88,10 @@ export function getReplyLengthSpec(tier: ReplyLengthTier): ReplyLengthSpec {
   return REPLY_LENGTH_TIERS[tier - 1] ?? REPLY_LENGTH_TIERS[1];
 }
 
-/** 只接受 1 / 2 / 3；其它值（含 null/字符串）返回 null。 */
+/** 只接受 1 / 2 / 3 / 4；其它值（含 null/字符串）返回 null。 */
 export function parseReplyLengthTier(value: unknown): ReplyLengthTier | null {
-  if (value === 1 || value === 2 || value === 3) return value;
-  if (typeof value === "string" && /^[123]$/.test(value.trim())) {
+  if (value === 1 || value === 2 || value === 3 || value === 4) return value;
+  if (typeof value === "string" && /^[1-4]$/.test(value.trim())) {
     return Number(value) as ReplyLengthTier;
   }
   return null;
@@ -83,7 +102,13 @@ export function countReplyChars(text: string): number {
   return Array.from(text.replace(/\s+/gu, "")).length;
 }
 
+/** 第 4 档「不限制」：不设字数上限，任何文本都算落在区间内。 */
+export function isUnlimitedReplyLength(tier: ReplyLengthTier): boolean {
+  return getReplyLengthSpec(tier).unlimited === true;
+}
+
 export function isReplyLengthInRange(text: string, tier: ReplyLengthTier): boolean {
+  if (isUnlimitedReplyLength(tier)) return true;
   const n = countReplyChars(text);
   return n >= getReplyLengthSpec(tier).min && n <= getReplyLengthSpec(tier).max;
 }
@@ -129,6 +154,8 @@ export function clampReplyToMax(text: string, maxChars: number): string {
  * 追加在聊天 system prompt 最末尾的硬性字数规则（优先级最高，覆盖 R18 旧的 2k~5k 说法）。
  */
 export function buildReplyLengthRule(tier: ReplyLengthTier): string {
+  // 第 4 档不追加任何字数规则（调用方按空串跳过，避免多插空行）。
+  if (isUnlimitedReplyLength(tier)) return "";
   const s = getReplyLengthSpec(tier);
   return [
     "【本轮回复字数 · 最高优先级】",
@@ -140,6 +167,8 @@ export function buildReplyLengthRule(tier: ReplyLengthTier): string {
 }
 
 export function buildReplyLengthRetryRule(tier: ReplyLengthTier, actualChars: number): string {
+  // 第 4 档不重写、不追加校验规则。
+  if (isUnlimitedReplyLength(tier)) return "";
   const s = getReplyLengthSpec(tier);
   return [
     "【字数校验未通过 · 必须重写】",

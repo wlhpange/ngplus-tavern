@@ -250,10 +250,12 @@ function buildArchive(items: RecordItem[]): Archive {
 const MessageRow = memo(function MessageRow({
   message,
   avatarURL,
+  scopeId,
   onOpenImage,
 }: {
   message: ApiMessage;
   avatarURL: string | null;
+  scopeId?: string;
   onOpenImage: (url: string) => void;
 }) {
   const mine = message.role === "user";
@@ -281,7 +283,7 @@ const MessageRow = memo(function MessageRow({
             }
           }}
         >
-          <ChatText text={message.content} />
+          <ChatText text={message.content} scopeId={scopeId} />
         </div>
         {image ? (
           <button
@@ -458,6 +460,16 @@ export default function RecordsPage() {
     const map = new Map<string, string>();
     for (const m of masters) {
       if (m.avatar && !map.has(m.name)) map.set(m.name, m.avatar);
+    }
+    return map;
+  }, [masters]);
+
+  // 记录页的消息只有 sender 名称：能按现有会长表映射到 id 就用 master:<id>，
+  // 否则退回按 sender 的稳定种子；都没有时交给 MarkdownBody 的默认内容哈希。
+  const scopeByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of masters) {
+      if (m.name && !map.has(m.name)) map.set(m.name, "master:" + m.id);
     }
     return map;
   }, [masters]);
@@ -912,6 +924,10 @@ export default function RecordsPage() {
                                 key={`m-${it.message.id}`}
                                 message={it.message}
                                 avatarURL={avatarByName.get(it.message.sender) ?? null}
+                                scopeId={
+                                  scopeByName.get(it.message.sender) ??
+                                  (it.message.sender ? "records:" + it.message.sender : undefined)
+                                }
                                 onOpenImage={openLightbox}
                               />
                             ) : (

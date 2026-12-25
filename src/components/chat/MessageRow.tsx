@@ -74,6 +74,8 @@ export interface MessageRowProps {
   switched: string | null;
   bubbleStyle?: CSSProperties;
   userBubbleStyle?: CSSProperties;
+  /** 稳定作用域种子（同卡稳定、不同卡隔离）；不给时由 MarkdownBody 按内容哈希 */
+  scopeId?: string;
   onDelete: (msg: ApiMessage) => void;
   onGenerateScene: (messageId: string) => void;
   onStopScene: () => void;
@@ -92,6 +94,7 @@ function MessageRowInner({
   switched,
   bubbleStyle,
   userBubbleStyle,
+  scopeId,
   onDelete,
   onGenerateScene,
   onStopScene,
@@ -141,7 +144,7 @@ function MessageRowInner({
             className="border-border bg-surface shadow-card rounded-card rounded-tl-chip max-w-[85%] border px-4 py-2 text-fs-body whitespace-pre-wrap leading-relaxed"
             style={bubbleStyle}
           >
-            <ChatText text={msg.content} />
+            <ChatText text={msg.content} scopeId={scopeId} />
           </div>
           {msg.image && (
             <button

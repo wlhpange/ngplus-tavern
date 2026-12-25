@@ -462,6 +462,13 @@ describe("MarkdownBody security", () => {
 
     expect(html).not.toContain('id="not_stci"');
     expect(html).not.toContain("fixed inset-0");
+    // class 不再是任意放行：raw HTML 的 class token 会被改写成 tw-<scope>-<name>，
+    // sanitize schema 只放行这个前缀（宿主 Tailwind 的 fixed/inset-0/z-50 不会命中）。
+    const scope = /data-tavern-scope="([^"]+)"/.exec(html)?.[1] ?? "";
+    expect(scope).toMatch(/^tw[0-9a-f]{8}$/);
+    expect(html).toContain(
+      `class="tw-${scope}-fixed tw-${scope}-inset-0 tw-${scope}-z-50"`,
+    );
     expect(html).not.toContain("onclick");
     expect(html).not.toContain("onmouseover");
     expect(html).not.toContain("srcdoc");

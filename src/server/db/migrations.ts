@@ -47,6 +47,8 @@ const COLUMN_MIGRATIONS: { table: string; column: string; ddl: string }[] = [
   { table: "masters", column: "card_imported_at", ddl: "ALTER TABLE masters ADD COLUMN card_imported_at INTEGER" },
   // P1-6 character_book 书级元数据（name/description 等，不含 entries）
   { table: "world_books", column: "source_meta_json", ddl: "ALTER TABLE world_books ADD COLUMN source_meta_json TEXT" },
+  // P2-1 显式会话变量：乐观并发版本号（旧库补列；默认 0 走 legacy 迁移）
+  { table: "chat_sessions", column: "vars_revision", ddl: "ALTER TABLE chat_sessions ADD COLUMN vars_revision INTEGER NOT NULL DEFAULT 0" },
 ];
 
 export function applyMigrations(sqlite: Database.Database): void {

@@ -28,11 +28,19 @@ import {
   resolveGreetingText,
 } from "../tavern/statusService";
 import {
+  clearSessionVariables,
+  getOrMigrateSessionVariables,
+  syncVariablesFromSnapshot,
+} from "../tavern/variableService";
+import { extractStatusSnapshot } from "../../lib/tavern/status";
+import type { VariableContext } from "../../lib/tavern/variables";
+import {
   buildReplyLengthRetryRule,
   buildReplyLengthRule,
   clampReplyToMax,
   countReplyChars,
   getReplyLengthSpec,
+  isUnlimitedReplyLength,
 } from "../../lib/chatReplyLength";
 import {
   defaultMemoryExtractor,
@@ -133,8 +141,9 @@ export function ensureChatGreeting(db: Db, userId: string, sessionId: string): v
   const userName = getUserPersona(db).name;
 
   if (existing.length === 0) {
-    // 空会话重新落开场白 = 从零开始：世界书动态状态也归零（防删空消息后的残留状态）
+    // 空会话重新落开场白 = 从零开始：世界书动态状态与显式变量也归零
     clearSessionWorldbookState(db, userId, sessionId);
+    clearSessionVariables(db, userId, sessionId);
     insertChat(
       db,
       userId,
@@ -293,6 +302,8 @@ export function cycleChatGreeting(
   insertChat(db, userId, "master", nextGreeting, master.id, "chat", sessionId);
   // P1-2：换开场白 = 重置场景 → 清空该会话的世界书动态状态（按 userId + sessionId 隔离）
   clearSessionWorldbookState(db, userId, sessionId);
+  // P2-1：换开场白也重置显式会话变量（随后从新开场白消息重新迁移 builtin）
+  clearSessionVariables(db, userId, sessionId);
 
   return { ok: true, greeting: nextGreeting, index: nextIndex, total: greetings.length };
 }
@@ -310,6 +321,20 @@ export async function runChatConversation(
 ): Promise<ChatConversationResult> {
   const ctx = loadChatPromptContext(db, userId, sessionId);
   const history = loadHistory(db, userId, "chat", sessionId);
+  // P2-1：显式会话变量（必要时从旧消息 / mes_example 种子迁移）。
+  // 读取失败只回退 undefined（旧行为），不拖垮聊天。
+  let variables: VariableContext | undefined;
+  try {
+    const variableState = getOrMigrateSessionVariables(db, userId, sessionId, {
+      persona: ctx.persona,
+    });
+    variables = { fields: variableState.fields, values: variableState.values };
+  } catch (e) {
+    console.warn(
+      "[chat] 会话变量加载失败，回退为无变量：",
+      e instanceof Error ? e.message : e,
+    );
+  }
   // 本轮生成回复前先取状态快照：只从当前会话已有 master 消息的状态栏 HTML
   // 抽取（新值优先）。不再无条件合并 initialStatusSnapshot(persona, 0)：index>0
   // 的 alternate 开场白由 resolveGreetingText 写入的是 fallback，extractStatusSnapshot
@@ -347,6 +372,7 @@ export async function runChatConversation(
   const lengthTier = opts.replyLengthTier;
   const systemPrompt = buildChatPrompt({
     ...ctx,
+    variables,
     worldInfoBefore: activation.before,
     worldInfoAfter: activation.after,
     adultContent: getRpSettings(db).enabled,
@@ -361,7 +387,13 @@ export async function runChatConversation(
   for (const d of activation.depth) {
     // 与 before/after（buildChatPrompt 内 expand）及 depth_prompt 同口径：
     // at_depth 内容同样做 {{char}}/{{user}} 与 ST 常用宏展开，仅本轮提示词生效。
-    const content = expandPromptMacros(d.content, ctx.masterName, ctx.userName);
+    const content = expandPromptMacros(
+      d.content,
+      ctx.masterName,
+      ctx.userName,
+      undefined,
+      variables,
+    );
     if (d.role === "system") {
       depthSystemParts.push(content);
     } else {
@@ -376,7 +408,13 @@ export async function runChatConversation(
   // 仅本回合请求有效，不写回 chat_log。system 并入系统提示词。
   const depthPrompt = extractDepthPrompt(ctx.persona);
   if (depthPrompt) {
-    const content = expandPromptMacros(depthPrompt.prompt, ctx.masterName, ctx.userName);
+    const content = expandPromptMacros(
+      depthPrompt.prompt,
+      ctx.masterName,
+      ctx.userName,
+      undefined,
+      variables,
+    );
     if (depthPrompt.role === "system") {
       depthSystemParts.push(content);
     } else {
@@ -397,7 +435,9 @@ export async function runChatConversation(
 
   const promptParts = [systemPrompt];
   if (depthSystemParts.length) promptParts.push(depthSystemParts.join("\n"));
-  if (lengthTier) promptParts.push(buildReplyLengthRule(lengthTier));
+  // 第 4 档 buildReplyLengthRule 返回 ""：不追加字数规则，也不多插一个空行。
+  const replyLengthRule = lengthTier ? buildReplyLengthRule(lengthTier) : "";
+  if (replyLengthRule) promptParts.push(replyLengthRule);
   const baseSystemPrompt = promptParts.join("\n\n");
 
   // P1-3 regex_scripts（声明式子集）：仅作用于发送给模型的 system / messages 副本，
@@ -434,6 +474,8 @@ export async function runChatConversation(
 
   // 先生成、后落库：失败/重发不会在库里留下重复的用户消息
   const model = opts.model ?? modelFromDb(db);
+  // 1–3 档用该档位的 maxOutputTokens；第 4 档是 null（调用时完全不传该字段，
+  // 不设应用层输出上限，由模型/接口决定）；无档位保持旧默认 8000。
   const maxOutputTokens = lengthTier ? getReplyLengthSpec(lengthTier).maxOutputTokens : 8000;
 
   async function generateChatReply(system: string): Promise<string> {
@@ -446,7 +488,7 @@ export async function runChatConversation(
           model,
           system,
           messages,
-          maxOutputTokens,
+          ...(maxOutputTokens != null ? { maxOutputTokens } : {}),
           abortSignal: AbortSignal.timeout(LLM_CALL_TIMEOUT_MS),
         });
         for await (const part of stream.stream) {
@@ -462,7 +504,7 @@ export async function runChatConversation(
           model,
           system,
           messages,
-          maxOutputTokens,
+          ...(maxOutputTokens != null ? { maxOutputTokens } : {}),
           abortSignal: AbortSignal.timeout(LLM_CALL_TIMEOUT_MS),
         });
         text = result.text;
@@ -473,20 +515,38 @@ export async function runChatConversation(
     }
     // 先展开/清理卡宏（{{user}}/{{char}}），保证字数统计与落库一致
     return text
-      ? expandReplyMacros(text, ctx.masterName, ctx.userName, priorSnapshot)
+      ? expandReplyMacros(
+          text,
+          ctx.masterName,
+          ctx.userName,
+          priorSnapshot,
+          undefined,
+          variables,
+        )
       : "";
   }
 
   let replyText = await generateChatReply(fullSystemPrompt);
 
-  // 字数档位是硬性要求：模型偶尔会写短/写长，自动重写一次（仅传了档位时启用）。
-  // 流式场景先 reset 清掉上一次草稿，再重新推流；重试仍失败则沿用首次结果。
-  if (lengthTier) {
+  // 字数档位只约束 1–3 档；第 4 档「不限制」跳过全部校验/重试/截断，长短原文落库。
+  // - 流式（opts.onEvent 存在）：绝不自动重试，也绝不 emit reset（reset 会清空已
+  //   显示的草稿、让用户看到「从头重新生成」）。超出上限时只对成品做确定性
+  //   clampReplyToMax 静默收束——不再补发 delta；太短/空则接受原文（空文本由
+  //   下方兜底句接管）。delta 拼接可能仍是收束前的原文，done/落库是收束后成品。
+  // - 非流式：保持旧行为，越界自动重试一次；重试失败沿用首次，最终超上限再收束。
+  if (lengthTier && !isUnlimitedReplyLength(lengthTier)) {
     const firstCount = replyText.trim() ? countReplyChars(replyText) : 0;
     const spec = getReplyLengthSpec(lengthTier);
-    if (firstCount < spec.min || firstCount > spec.max) {
+
+    if (opts.onEvent) {
+      if (firstCount > spec.max) {
+        console.warn("[chat] 第" + lengthTier + "档流式回复 " + firstCount + " 字，超出 " + spec.max + "，按句末静默收束（不重置流）。");
+        replyText = clampReplyToMax(replyText, spec.max);
+      } else if (firstCount > 0 && firstCount < spec.min) {
+        console.warn("[chat] 第" + lengthTier + "档流式回复 " + firstCount + " 字，低于 " + spec.min + "，接受原文（不重试）。");
+      }
+    } else if (firstCount < spec.min || firstCount > spec.max) {
       console.warn("[chat] 第" + lengthTier + "档回复 " + firstCount + " 字，不在 " + spec.min + "–" + spec.max + " 区间，重试一次。");
-      if (opts.onEvent) opts.onEvent({ type: "reset" });
       const retryPrompt = firstCount > 0
         ? fullSystemPrompt + "\n\n" + buildReplyLengthRetryRule(lengthTier, firstCount)
         : fullSystemPrompt;
@@ -501,10 +561,6 @@ export async function runChatConversation(
         if (finalCount > spec.max) {
           console.warn("[chat] 重试后仍超出上限（" + finalCount + " > " + spec.max + "），按句末截断收束。");
           replyText = clampReplyToMax(replyText, spec.max);
-          if (opts.onEvent) {
-            opts.onEvent({ type: "reset" });
-            opts.onEvent({ type: "delta", text: replyText });
-          }
         } else if (finalCount < spec.min) {
           console.warn("[chat] 重试后仍为 " + finalCount + " 字（目标 " + spec.min + "–" + spec.max + "），按原文落库。");
         }
@@ -513,7 +569,14 @@ export async function runChatConversation(
   }
 
   if (!replyText) {
-    replyText = expandReplyMacros(`（${ctx.masterName}顿了一下，没接上话。你再说一次？）`, ctx.masterName, ctx.userName);
+    replyText = expandReplyMacros(
+      `（${ctx.masterName}顿了一下，没接上话。你再说一次？）`,
+      ctx.masterName,
+      ctx.userName,
+      undefined,
+      undefined,
+      variables,
+    );
   }
 
   const userMessageId = insertChat(db, userId, "user", userMessage, undefined, "chat", sessionId);
@@ -530,6 +593,19 @@ export async function runChatConversation(
   sessionId,
   );
   touchSession(db, userId, sessionId);
+
+  // P2-1：本轮回复状态栏快照写回 builtin 变量（source=user 的行不覆盖）。
+  // 下一轮 runChatConversation 会重新 getOrMigrate 读到新值。
+  try {
+    syncVariablesFromSnapshot(
+      db,
+      userId,
+      sessionId,
+      extractStatusSnapshot(replyText),
+    );
+  } catch (e) {
+    console.warn("[chat] 会话变量同步失败：", e instanceof Error ? e.message : e);
+  }
 
   // P12 每轮后台抽取长期记忆（不阻塞回复；无判定模型时跳过）。
   // 抽取结果写入当前（聊天）会长的记忆书，供以后的任务/聊天注入。

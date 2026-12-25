@@ -52,6 +52,8 @@ export interface MessageRowProps {
   message: ApiMessage;
   avatarURL: string | null;
   masterName: string;
+  /** 稳定作用域种子（同卡稳定、不同卡隔离）；不给时由 MarkdownBody 按内容哈希 */
+  scopeId?: string;
   onDelete: (id: string) => void;
 }
 
@@ -59,6 +61,7 @@ export const MessageRow = memo(function MessageRow({
   message,
   avatarURL,
   masterName,
+  scopeId,
   onDelete,
 }: MessageRowProps) {
   const mine = message.role === "user";
@@ -81,7 +84,7 @@ export const MessageRow = memo(function MessageRow({
           </button>
         </div>
         <div className="ngd-bubble">
-          <ChatText text={message.content} />
+          <ChatText text={message.content} scopeId={scopeId} />
         </div>
       </div>
     </div>

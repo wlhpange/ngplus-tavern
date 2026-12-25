@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
       const s = getSession(db, userId, body.sessionId);
       if (!s || s.masterId !== masterId) return bad("会话不存在");
       const tier = parseReplyLengthTier(body.replyLengthTier);
-      if (!tier) return bad("回复字数档位必须是 1、2 或 3。");
+      if (!tier) return bad("回复字数档位必须是 1、2、3 或 4（不限制）。");
       setSessionReplyLengthTier(db, userId, body.sessionId, tier);
       return NextResponse.json({ ok: true, replyLengthTier: tier });
     }
