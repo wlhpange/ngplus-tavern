@@ -9,6 +9,7 @@ import { getAffinity } from "../masters";
 import { getRpSettings } from "../rp";
 import { buildUserPersonaLayer, getUserPersona } from "../userPersona";
 import { activateWorldBook, activatedWorldBookText, listWorldBookEntries } from "../worldbook";
+import { countSessionUserTurns, loadSessionWorldbookState } from "../tavern/worldbookRuntime";
 import { expandReplyMacros } from "./prompts";
 import type { ReplyOption } from "@/components/chat/types";
 
@@ -535,10 +536,16 @@ export async function generateReplyOptions(
       .filter((s) => s.trim().length > 0)
       .join("\n")
       .slice(0, 24000);
+    // P1-2：只读当前会话的世界书状态（不写回）。turn = 该会话 user 消息数，
+    // 与 runChatConversation 同口径，避免每次生成建议时 sticky/cooldown 不一致。
+    const worldTurn = countSessionUserTurns(db, userId, sessionId);
+    const worldState = loadSessionWorldbookState(db, userId, sessionId);
     const activation = activateWorldBook(worldEntries, {
       messages: [{ role: "user", content: scanContext }],
       budgetTokens: REPLY_OPTIONS_WORLD_BOOK_BUDGET_TOKENS,
       recursive: true,
+      turn: worldTurn,
+      state: worldState,
     });
     const rawWorld = activatedWorldBookText(activation).trim();
     if (rawWorld) {

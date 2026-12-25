@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, real, primaryKey, index } from "drizzle-orm/sqlite-core";
 
 // 表结构严格对应 ；migrate.ts 中的 DDL 与本文件保持一致
 
@@ -12,6 +12,14 @@ export const masters = sqliteTable("masters", {
   ownerId: text("owner_id"), // NULL = 官方人格
   name: text("name").notNull(),
   personaJson: text("persona_json").notNull(),
+  /** P1-6 原始卡 opaque 副本（JSON；超限为省略占位对象）；只存 DB，不进提示词/渲染 */
+  cardRawJson: text("card_raw_json"),
+  /** P1-6 原始卡 spec：v1 / v2 / v3；NULL = 老数据/非导入 */
+  cardSpec: text("card_spec"),
+  /** P1-6 原始卡顶层 spec_version（字符串时）；NULL = 无 */
+  cardSpecVersion: text("card_spec_version"),
+  /** P1-6 导入时刻（毫秒时间戳）；NULL = 老数据/非导入 */
+  cardImportedAt: integer("card_imported_at"),
   avatar: text("avatar"),
   /** 暗面立绘文件名（R18 备选肖像，存于 data/avatars/）；NULL = 未设置 */
   avatarAlt: text("avatar_alt"),
@@ -278,6 +286,14 @@ export const worldBooks = sqliteTable("world_books", {
   userId: text("user_id").notNull(),
   name: text("name").notNull(),
   isGlobal: integer("is_global").notNull().default(0),
+  /** 书级 scan_depth；NULL = 使用默认（DEFAULT_SCAN_DEPTH） */
+  scanDepth: integer("scan_depth"),
+  /** 书级 token 预算；NULL = 使用默认（DEFAULT_BUDGET_TOKENS） */
+  tokenBudget: integer("token_budget"),
+  /** 书级递归扫描开关（1=开 0=关）；NULL = 使用默认（开） */
+  recursiveScanning: integer("recursive_scanning"),
+  /** P1-6 原始 character_book 书级元数据（去掉 entries 的 JSON）；NULL = 无来源元数据 */
+  sourceMetaJson: text("source_meta_json"),
   createdAt: integer("created_at").notNull(),
 });
 
@@ -324,3 +340,25 @@ export const worldBookEntries = sqliteTable("world_book_entries", {
   extensions: text("extensions").notNull().default("{}"),
   createdAt: integer("created_at").notNull(),
 });
+
+/**
+ * P1-2 世界书动态语义：会话级条目状态（probability / group / sticky / cooldown / delay）。
+ * 回合号 turn = 本轮生成前该会话 role='user' 的 chat 消息数（0-based，绝对回合号）。
+ * 主键 (session_id, entry_id)；所有读写都同时按 user_id + session_id 过滤，防止串会话。
+ */
+export const worldbookSessionState = sqliteTable(
+  "worldbook_session_state",
+  {
+    sessionId: text("session_id").notNull(),
+    userId: text("user_id").notNull(),
+    entryId: text("entry_id").notNull(),
+    lastTriggerTurn: integer("last_trigger_turn").notNull(),
+    stickyUntilTurn: integer("sticky_until_turn").notNull(),
+    cooldownUntilTurn: integer("cooldown_until_turn").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.sessionId, t.entryId] }),
+    userSessionIdx: index("idx_worldbook_session_state_user_session").on(t.userId, t.sessionId),
+  }),
+);

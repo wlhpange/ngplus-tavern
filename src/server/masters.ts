@@ -451,10 +451,45 @@ export function createMasterFromFields(
   return { id, name };
 }
 
+/** P1-6 原始卡 opaque 副本的存储上限（序列化 JSON 字符数）；超过则只存省略占位对象 */
+export const CARD_RAW_MAX_CHARS = 2_000_000;
+
+/**
+ * P1-6 把导入卡的 opaque 原始副本安全序列化用于落库（只存 DB，不进 persona/提示词/渲染）。
+ * - rawCard 缺失 / 不可序列化（循环引用、BigInt、顶层非 JSON 值）→ null，不抛；
+ * - 序列化长度超过 CARD_RAW_MAX_CHARS → 不存全文，返回小型省略占位 JSON；
+ * - 正常卡完整保存。
+ */
+export function serializeCardRawForStorage(
+  card: Pick<ImportedCard, "rawCard" | "spec" | "specVersion">,
+): string | null {
+  if (card.rawCard === undefined) return null;
+  let json: string;
+  try {
+    const serialized = JSON.stringify(card.rawCard);
+    if (typeof serialized !== "string") return null;
+    json = serialized;
+  } catch {
+    return null;
+  }
+  if (json.length <= CARD_RAW_MAX_CHARS) return json;
+  console.warn(
+    `[masters] 原始角色卡超过 ${CARD_RAW_MAX_CHARS} 字符（${json.length}），仅保存省略占位`,
+  );
+  return JSON.stringify({
+    __ngplus_omitted: true,
+    spec: typeof card.spec === "string" ? card.spec : null,
+    specVersion: card.specVersion ?? null,
+    bytes: json.length,
+  });
+}
+
 /**
  * P5 从导入的角色卡创建一位自定义会长（owner_id = userId），
  * 并把卡片内嵌的 character_book 落成该会长的世界书（角色书）。
  * 与「指名邀请」不同：导入不再要求 brief，名字放宽到 40 字。
+ * P1-6：同时把原始卡副本、spec/spec_version、导入时间写入 masters 的元数据列；
+ * 这些列不并入 personaJson、不返回给前端、不进入提示词或渲染。
  */
 export function createMasterFromCard(
   db: Db,
@@ -469,17 +504,23 @@ export function createMasterFromCard(
   const relationshipStages = normalizeRelationshipStages(persona.relationship_stages);
 
   const id = randomUUID();
+  const now = Date.now();
   db.insert(masters)
-  .values({
-  id,
-  ownerId: userId,
-  name,
-  personaJson: JSON.stringify({ ...persona, relationship_stages: relationshipStages }),
-  avatar: normalizeAvatarName(opts.avatar),
-  isOfficial: 0,
-  createdAt: Date.now(),
-  })
-  .run();
+    .values({
+      id,
+      ownerId: userId,
+      name,
+      personaJson: JSON.stringify({ ...persona, relationship_stages: relationshipStages }),
+      avatar: normalizeAvatarName(opts.avatar),
+      isOfficial: 0,
+      createdAt: now,
+      // P1-6 导入元数据（opaque 原始副本只存 DB，不进入提示词/渲染）
+      cardRawJson: serializeCardRawForStorage(card),
+      cardSpec: typeof card.spec === "string" ? card.spec : null,
+      cardSpecVersion: typeof card.specVersion === "string" ? card.specVersion : null,
+      cardImportedAt: now,
+    })
+    .run();
 
   let worldBookEntries = 0;
   if (card.characterBook) {

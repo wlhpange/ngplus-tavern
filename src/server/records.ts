@@ -1,7 +1,14 @@
 import { and, desc, eq, gte, inArray, like, lt, or, sql } from "drizzle-orm";
 import type { Db } from "./db";
-import { chatLog, masters, quests, settlementLog } from "./db/schema";
+import { chatLog, chatSessions, masters, quests, settlementLog } from "./db/schema";
 import type { SettlementRecord } from "./character";
+import {
+  applyRegexScripts,
+  compileRegexScripts,
+  extractRegexScripts,
+  type CompiledRegexScript,
+  type RegexTarget,
+} from "../lib/tavern/regexScripts";
 
 /**
  * 聊天记录（归档）与对话窗口的统一查询层。
@@ -163,12 +170,69 @@ export function queryRecords(
       .limit(limit + 1)
       .all();
     const nameMap = masterNameMap(db);
-    for (const r of rows) {
+    // P1-3 显示侧 regex_scripts：只改写返回给调用方的 RecordItem.content，
+    // 数据库 chat_log.content 与按 q 的 SQL 搜索仍基于原始文本；流式回复期间的
+    // streamingReply 原样显示，完成后查询走这里变换（可逆：原文始终在库）。
+    const scriptCache = new Map<string, CompiledRegexScript[]>();
+    const sessionMasterMap =
+      mode === "chat" && rows.length > 0 ? chatSessionMasterMap(db, userId) : null;
+    const scriptsForMaster = (masterId: string | null | undefined): CompiledRegexScript[] => {
+      if (!masterId) return [];
+      const cached = scriptCache.get(masterId);
+      if (cached) return cached;
+      let compiled: CompiledRegexScript[] = [];
+      try {
+        const row = db
+          .select({ personaJson: masters.personaJson })
+          .from(masters)
+          .where(eq(masters.id, masterId))
+          .get();
+        if (row) {
+          let parsed: unknown = null;
+          try {
+            parsed = JSON.parse(row.personaJson);
+          } catch {
+            parsed = null;
+          }
+          const extensions =
+            parsed && typeof parsed === "object" && !Array.isArray(parsed)
+              ? (parsed as { extensions?: Record<string, unknown> }).extensions
+              : null;
+          compiled = compileRegexScripts(extractRegexScripts(extensions)).compiled;
+        }
+      } catch {
+        compiled = [];
+      }
+      scriptCache.set(masterId, compiled);
+      return compiled;
+    };
+    for (let index = 0; index < rows.length; index++) {
+      const r = rows[index];
+      let content = r.content;
+      try {
+        const masterId =
+          mode === "chat"
+            ? (r.sessionId ? sessionMasterMap?.get(r.sessionId) ?? r.masterId : r.masterId)
+            : r.masterId;
+        const scripts = scriptsForMaster(masterId);
+        if (scripts.length > 0 && typeof content === "string") {
+          const target: RegexTarget = r.role === "user" ? "user" : "assistant";
+          content = applyRegexScripts(content, scripts, {
+            scope: "display",
+            target,
+            // rows 为倒序（最新在前）：本页内 depth=index（0=本页最新消息）。
+            // 分页/轮询只取页内近似深度，与 ST 全历史深度可能略有差异。
+            depth: index,
+          });
+        }
+      } catch {
+        content = r.content;
+      }
       items.push({
         type: "message",
         id: r.id,
         role: r.role === "user" ? "user" : "master",
-        content: r.content,
+        content,
         sender: r.role === "master" ? nameMap.get(r.masterId ?? "") ?? "会长" : "你",
         createdAt: r.createdAt,
       });
@@ -256,4 +320,18 @@ export function queryRecords(
 function masterNameMap(db: Db): Map<string, string> {
   const rows = db.select({ id: masters.id, name: masters.name }).from(masters).all();
   return new Map(rows.map((m) => [m.id, m.name]));
+}
+
+/** chat 模式：session_id → 所属 master_id（用于加载该会长卡的 regex_scripts） */
+function chatSessionMasterMap(db: Db, userId: string): Map<string, string> {
+  try {
+    const rows = db
+      .select({ id: chatSessions.id, masterId: chatSessions.masterId })
+      .from(chatSessions)
+      .where(eq(chatSessions.userId, userId))
+      .all();
+    return new Map(rows.map((r) => [r.id, r.masterId]));
+  } catch {
+    return new Map();
+  }
 }

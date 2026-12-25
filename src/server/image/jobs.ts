@@ -13,6 +13,7 @@ import {
   listWorldBookEntries,
 } from "../worldbook";
 import { getSession } from "../chatSessions";
+import { countSessionUserTurns, loadSessionWorldbookState } from "../tavern/worldbookRuntime";
 import { inflightKey, setInflightRow, getInflightRow, delInflightRow } from "../inflight";
 
 /**
@@ -368,7 +369,7 @@ type RouteDb = Db;
 export function buildSceneContext(
   db: RouteDb,
   userId: string,
-  msg: { masterId: string | null; content: string },
+  msg: { masterId: string | null; content: string; sessionId?: string | null },
 ): string {
   const parts: string[] = [];
 
@@ -385,8 +386,13 @@ export function buildSceneContext(
 
     const entries = listWorldBookEntries(db, userId, msg.masterId);
     if (entries.length > 0) {
+      // P1-2：有 sessionId 时只读该会话的 turn/state（不写回）；没有则用默认 turn=0、state={}。
+      const turn = msg.sessionId ? countSessionUserTurns(db, userId, msg.sessionId) : 0;
+      const state = msg.sessionId ? loadSessionWorldbookState(db, userId, msg.sessionId) : {};
       const activation = activateWorldBook(entries, {
         messages: [{ role: "user", content: msg.content }],
+        turn,
+        state,
       });
       const text = activatedWorldBookText(activation).trim();
       if (text) parts.push(text);

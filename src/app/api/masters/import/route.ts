@@ -5,6 +5,7 @@ import { createMasterFromCard } from "@/server/masters";
 import { isPng, saveAsset } from "@/server/assets";
 import { modelFromDb } from "@/server/modelConfig";
 import { translateImportedCard, translationPreview } from "@/server/translate";
+import { analyzeCardSupport } from "@/lib/tavern/cardFeatures";
 
 export const dynamic = "force-dynamic";
 
@@ -101,9 +102,11 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "请选择一个角色卡文件（.json / .png）" }, { status: 400 });
   }
 
+  let rawCard: unknown;
   let card: ImportedCard;
   try {
-    card = toImportedCard(parseCardBytes(upload.bytes, upload.filename));
+    rawCard = parseCardBytes(upload.bytes, upload.filename);
+    card = toImportedCard(rawCard);
   } catch (e) {
     return NextResponse.json(
       { error: e instanceof Error ? `导入失败：${e.message}` : "导入失败" },
@@ -125,6 +128,8 @@ export async function POST(req: NextRequest) {
         entries: pv.entries,
         needed: pv.needed,
         avatarFile,
+        // P1-5 导入预览：静态列出酒馆特性支持度（只读字符串分析，不执行卡内容）
+        support: analyzeCardSupport(rawCard),
         card, // 前端原样带回 commit
       },
     });

@@ -11,6 +11,12 @@ CREATE TABLE IF NOT EXISTS masters (
   owner_id TEXT,
   name TEXT NOT NULL,
   persona_json TEXT NOT NULL,
+  -- P1-6 原始卡 opaque 副本（JSON；超限为省略占位对象）
+  card_raw_json TEXT,
+  -- P1-6 原始卡 spec（v1/v2/v3）、顶层 spec_version、导入毫秒时间戳
+  card_spec TEXT,
+  card_spec_version TEXT,
+  card_imported_at INTEGER,
   avatar TEXT,
   -- 暗面立绘（R18 备选肖像，头像文件名）；NULL = 未设置
   avatar_alt TEXT,
@@ -195,6 +201,11 @@ CREATE TABLE IF NOT EXISTS world_books (
   user_id TEXT NOT NULL,
   name TEXT NOT NULL,
   is_global INTEGER NOT NULL DEFAULT 0,
+  scan_depth INTEGER,
+  token_budget INTEGER,
+  recursive_scanning INTEGER,
+  -- P1-6 原始 character_book 书级元数据（去掉 entries 的 JSON）
+  source_meta_json TEXT,
   created_at INTEGER NOT NULL
 );
 
@@ -228,6 +239,20 @@ CREATE TABLE IF NOT EXISTS world_book_entries (
   scan_depth INTEGER,
   extensions TEXT NOT NULL DEFAULT '{}',
   created_at INTEGER NOT NULL
+);
+
+-- P1-2 世界书动态语义：会话级条目状态（按 entry_id 记录绝对回合号）。
+-- turn = 本轮生成前该会话 role='user' 的 chat 消息数（0-based）；删消息后按新计数重算。
+-- 主键 (session_id, entry_id)；所有查询必须同时带 user_id + session_id 防串会话。
+CREATE TABLE IF NOT EXISTS worldbook_session_state (
+  session_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  entry_id TEXT NOT NULL,
+  last_trigger_turn INTEGER NOT NULL,
+  sticky_until_turn INTEGER NOT NULL,
+  cooldown_until_turn INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (session_id, entry_id)
 );
 
 CREATE TABLE IF NOT EXISTS master_affinity (
@@ -275,6 +300,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_user_skills_unique ON user_skills(user_id,
 CREATE UNIQUE INDEX IF NOT EXISTS idx_daily_events_day ON daily_events(user_id, day_key);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_master_world_books_unique ON master_world_books(master_id, book_id);
 CREATE INDEX IF NOT EXISTS idx_master_world_books_master ON master_world_books(user_id, master_id);
+CREATE INDEX IF NOT EXISTS idx_worldbook_session_state_user_session ON worldbook_session_state(user_id, session_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_master_affinity_unique ON master_affinity(user_id, master_id);
 CREATE INDEX IF NOT EXISTS idx_master_dark_images_master ON master_dark_images(user_id, master_id, created_at);
 `;

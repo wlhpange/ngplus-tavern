@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import BottomNav from "@/components/BottomNav";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -21,10 +21,17 @@ interface MasterOption {
   isOfficial: boolean;
 }
 
+interface BookConfig {
+  scanDepth: number | null;
+  tokenBudget: number | null;
+  recursiveScanning: boolean | null;
+}
+
 interface Book {
   id: string;
   name: string;
   entryCount: number;
+  config?: Partial<BookConfig> | null;
 }
 
 interface Entry {
@@ -74,6 +81,20 @@ const EMPTY_DRAFT: Draft = {
   role: "system",
 };
 
+type RecursiveDraft = "default" | "on" | "off";
+
+interface BookConfigDraft {
+  scanDepth: string;
+  tokenBudget: string;
+  recursiveScanning: RecursiveDraft;
+}
+
+const EMPTY_CONFIG_DRAFT: BookConfigDraft = {
+  scanDepth: "",
+  tokenBudget: "",
+  recursiveScanning: "default",
+};
+
 const POSITION_LABEL: Record<Entry["position"], string> = {
   before: "正文前",
   after: "正文后",
@@ -103,12 +124,64 @@ function splitKeys(s: string): string[] {
     .filter(Boolean);
 }
 
+/** Missing/null config fields fall back to the three defaults. */
+function normalizeBookConfig(raw: unknown): BookConfig {
+  const source =
+    raw && typeof raw === "object" ? (raw as Partial<Record<keyof BookConfig, unknown>>) : {};
+  return {
+    scanDepth:
+      typeof source.scanDepth === "number" && Number.isFinite(source.scanDepth)
+        ? source.scanDepth
+        : null,
+    tokenBudget:
+      typeof source.tokenBudget === "number" && Number.isFinite(source.tokenBudget)
+        ? source.tokenBudget
+        : null,
+    recursiveScanning: typeof source.recursiveScanning === "boolean" ? source.recursiveScanning : null,
+  };
+}
+
+function configToDraft(config: BookConfig): BookConfigDraft {
+  return {
+    scanDepth: typeof config.scanDepth === "number" ? String(config.scanDepth) : "",
+    tokenBudget: typeof config.tokenBudget === "number" ? String(config.tokenBudget) : "",
+    recursiveScanning:
+      config.recursiveScanning === true ? "on" : config.recursiveScanning === false ? "off" : "default",
+  };
+}
+
+function configUsesDefaults(config: BookConfig): boolean {
+  return config.scanDepth === null && config.tokenBudget === null && config.recursiveScanning === null;
+}
+
+/** Blank means null (follow the server default); otherwise require an integer in range. */
+function parseConfigNumber(
+  raw: string,
+  label: string,
+  min: number,
+  max: number,
+): { value: number | null; error: string | null } {
+  const text = raw.trim();
+  if (text === "") return { value: null, error: null };
+  if (!/^[+-]?\d+$/.test(text)) {
+    return { value: null, error: `${label}需要是整数；留空表示使用默认。` };
+  }
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    return { value: null, error: `${label}需在 ${min}–${max} 之间的整数；留空表示使用默认。` };
+  }
+  return { value, error: null };
+}
+
 export default function WorldBookClient({ masters }: { masters: MasterOption[] }) {
   const [books, setBooks] = useState<Book[] | null>(null);
   const [activeBook, setActiveBook] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [usedBy, setUsedBy] = useState<{ id: string; name: string }[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
+  const [config, setConfig] = useState<BookConfig | null>(null);
+  const [configDraft, setConfigDraft] = useState<BookConfigDraft>(EMPTY_CONFIG_DRAFT);
+  const [configSaving, setConfigSaving] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [importJson, setImportJson] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,6 +206,8 @@ export default function WorldBookClient({ masters }: { masters: MasterOption[] }
   } | null>(null);
 
   const book = books?.find((b) => b.id === activeBook) ?? null;
+  const activeBookRef = useRef<string | null>(null);
+  activeBookRef.current = activeBook;
 
   const loadBooks = useCallback(async (): Promise<Book[]> => {
     const d = await fetch("/api/worldbook").then((r) => r.json());
@@ -143,12 +218,16 @@ export default function WorldBookClient({ masters }: { masters: MasterOption[] }
 
   const loadBook = useCallback(async (bookId: string) => {
     setEntries(null);
+    setConfig(null);
     const d = await fetch(`/api/worldbook?bookId=${encodeURIComponent(bookId)}`).then((r) =>
       r.json(),
     );
     setEntries(d.entries ?? []);
     setUsedBy(d.usedBy ?? []);
     setStats(d.stats ?? null);
+    const nextConfig = normalizeBookConfig(d.config);
+    setConfig(nextConfig);
+    setConfigDraft(configToDraft(nextConfig));
   }, []);
 
   useEffect(() => {
@@ -162,7 +241,7 @@ export default function WorldBookClient({ masters }: { masters: MasterOption[] }
     if (activeBook) loadBook(activeBook);
   }, [activeBook, loadBook]);
 
-  async function post(body: Record<string, unknown>): Promise<boolean> {
+  async function post(body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
     setBusy(true);
     try {
       const res = await fetch("/api/worldbook", {
@@ -173,12 +252,12 @@ export default function WorldBookClient({ masters }: { masters: MasterOption[] }
       const d = await res.json();
       if (!res.ok || d.error) {
         toast(d.error ?? "操作失败", "err");
-        return false;
+        return null;
       }
-      return true;
+      return d && typeof d === "object" ? (d as Record<string, unknown>) : {};
     } catch {
       toast("网络不通，操作失败。", "err");
-      return false;
+      return null;
     } finally {
       setBusy(false);
     }
@@ -290,6 +369,39 @@ export default function WorldBookClient({ masters }: { masters: MasterOption[] }
       setImportJson("");
       toast("已追加导入");
       loadBook(book.id);
+    }
+  }
+
+  async function saveBookConfig() {
+    if (!book || !config || busy || configSaving) return;
+    const activeId = book.id;
+    const scan = parseConfigNumber(configDraft.scanDepth, "扫描深度", 0, 100);
+    const budget = parseConfigNumber(configDraft.tokenBudget, "Token 预算", 0, 8192);
+    const validation = [scan.error, budget.error].filter(Boolean).join(" ");
+    if (validation) {
+      toast(validation, "err");
+      return;
+    }
+    const next: BookConfig = {
+      scanDepth: scan.value,
+      tokenBudget: budget.value,
+      recursiveScanning:
+        configDraft.recursiveScanning === "default" ? null : configDraft.recursiveScanning === "on",
+    };
+    setConfigSaving(true);
+    try {
+      const result = await post({ action: "updateBookConfig", bookId: activeId, config: next });
+      if (!result) return;
+      if (activeBookRef.current !== activeId) return;
+      const saved = normalizeBookConfig(result.config ?? next);
+      setConfig(saved);
+      setConfigDraft(configToDraft(saved));
+      setBooks((prev) =>
+        prev ? prev.map((b) => (b.id === activeId ? { ...b, config: saved } : b)) : prev,
+      );
+      toast("书级配置已保存");
+    } finally {
+      setConfigSaving(false);
     }
   }
 
@@ -481,6 +593,82 @@ export default function WorldBookClient({ masters }: { masters: MasterOption[] }
               onClick={deleteCurrent}
             >
               删除
+            </button>
+          </div>
+        )}
+
+        {/* 本书配置：扫描深度 / Token 预算 / 递归扫描 */}
+        {book && config && (
+          <div className="border-border bg-surface rounded-card border p-3">
+            <div className="flex items-center gap-2">
+              <p className="font-display text-fs-h3 text-muted">本书配置</p>
+              {configUsesDefaults(config) && (
+                <span className="text-fs-micro text-faint">当前使用默认值</span>
+              )}
+            </div>
+            <p className="text-fs-micro text-muted mt-0.5 leading-relaxed">
+              留空跟随默认：扫描深度 2、Token 预算 1500、递归扫描开启。
+            </p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="block min-w-0">
+                <span className="text-fs-micro text-muted">扫描深度（0–100）</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  inputMode="numeric"
+                  placeholder="默认 2"
+                  className="border-border-strong bg-surface-2 text-fg rounded-btn mt-1 w-full border px-3 py-2 text-fs-sm outline-none"
+                  value={configDraft.scanDepth}
+                  disabled={busy || configSaving}
+                  onChange={(e) => setConfigDraft({ ...configDraft, scanDepth: e.target.value })}
+                />
+              </label>
+              <label className="block min-w-0">
+                <span className="text-fs-micro text-muted">Token 预算（0–8192）</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={8192}
+                  step={1}
+                  inputMode="numeric"
+                  placeholder="默认 1500"
+                  className="border-border-strong bg-surface-2 text-fg rounded-btn mt-1 w-full border px-3 py-2 text-fs-sm outline-none"
+                  value={configDraft.tokenBudget}
+                  disabled={busy || configSaving}
+                  onChange={(e) => setConfigDraft({ ...configDraft, tokenBudget: e.target.value })}
+                />
+              </label>
+              <label className="col-span-2 block min-w-0">
+                <span className="text-fs-micro text-muted">递归扫描</span>
+                <select
+                  className="border-border-strong bg-surface-2 text-fg rounded-btn mt-1 w-full border px-2 py-2 text-fs-sm outline-none"
+                  value={configDraft.recursiveScanning}
+                  disabled={busy || configSaving}
+                  onChange={(e) =>
+                    setConfigDraft({
+                      ...configDraft,
+                      recursiveScanning: e.target.value as RecursiveDraft,
+                    })
+                  }
+                >
+                  <option value="default">默认（开）</option>
+                  <option value="on">开启</option>
+                  <option value="off">关闭</option>
+                </select>
+              </label>
+            </div>
+            <p className="text-fs-micro text-faint mt-1 leading-relaxed">
+              Token 预算影响本书每回合注入的世界书内容上限；留空字段使用默认值。
+            </p>
+            <button
+              type="button"
+              disabled={busy || configSaving}
+              className="border-accent-line text-accent hover:bg-accent-soft rounded-btn mt-2 w-full border py-2 text-fs-sm transition-colors disabled:opacity-40"
+              onClick={saveBookConfig}
+            >
+              {configSaving ? "保存中…" : "保存配置"}
             </button>
           </div>
         )}

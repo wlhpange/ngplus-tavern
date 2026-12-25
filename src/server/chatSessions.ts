@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "./db";
 import { chatSessions, chatLog, memory } from "./db/schema";
 import { deleteMemoriesForSessions } from "./memory";
+import { clearSessionWorldbookState } from "./tavern/worldbookRuntime";
 import { DEFAULT_REPLY_LENGTH_TIER, type ReplyLengthTier } from "../lib/chatReplyLength";
 
 /**
@@ -152,6 +153,8 @@ export function deleteSession(db: Db, userId: string, sessionId: string): boolea
     .run();
   db.delete(chatSessions).where(eq(chatSessions.id, sessionId)).run();
   deleteMemoriesForSessions(db, userId, [sessionId]);
+  // P1-2：会话没了，世界书动态状态也一起清掉（按 userId + sessionId 隔离）
+  clearSessionWorldbookState(db, userId, sessionId);
   return true;
 }
 
@@ -214,6 +217,9 @@ export function purgeMasterChatData(
         .where(and(eq(chatSessions.userId, userId), inArray(chatSessions.id, sessionIds)))
         .run().changes
     : 0;
+
+  // P1-2：会长名下的会话全部删除 → 逐会话清空世界书动态状态（userId + sessionId 隔离）
+  for (const sessionId of sessionIds) clearSessionWorldbookState(db, userId, sessionId);
 
   const memoryCond = sessionIds.length
     ? or(eq(memory.masterId, masterId), inArray(memory.sessionId, sessionIds))

@@ -36,6 +36,17 @@ const COLUMN_MIGRATIONS: { table: string; column: string; ddl: string }[] = [
   { table: "memory", column: "session_id", ddl: "ALTER TABLE memory ADD COLUMN session_id TEXT" },
   // 2026-12-20 酒馆回复字数档位：1=100–1000，2=1000–2000，3=2000–5000
   { table: "chat_sessions", column: "reply_length_tier", ddl: "ALTER TABLE chat_sessions ADD COLUMN reply_length_tier INTEGER NOT NULL DEFAULT 2" },
+  // P1-1 世界书书级配置（NULL = 使用默认）：扫描深度 / token 预算 / 递归扫描
+  { table: "world_books", column: "scan_depth", ddl: "ALTER TABLE world_books ADD COLUMN scan_depth INTEGER" },
+  { table: "world_books", column: "token_budget", ddl: "ALTER TABLE world_books ADD COLUMN token_budget INTEGER" },
+  { table: "world_books", column: "recursive_scanning", ddl: "ALTER TABLE world_books ADD COLUMN recursive_scanning INTEGER" },
+  // P1-6 会长导入元数据 / opaque 原始卡副本（可空；老数据不自动回填）
+  { table: "masters", column: "card_raw_json", ddl: "ALTER TABLE masters ADD COLUMN card_raw_json TEXT" },
+  { table: "masters", column: "card_spec", ddl: "ALTER TABLE masters ADD COLUMN card_spec TEXT" },
+  { table: "masters", column: "card_spec_version", ddl: "ALTER TABLE masters ADD COLUMN card_spec_version TEXT" },
+  { table: "masters", column: "card_imported_at", ddl: "ALTER TABLE masters ADD COLUMN card_imported_at INTEGER" },
+  // P1-6 character_book 书级元数据（name/description 等，不含 entries）
+  { table: "world_books", column: "source_meta_json", ddl: "ALTER TABLE world_books ADD COLUMN source_meta_json TEXT" },
 ];
 
 export function applyMigrations(sqlite: Database.Database): void {
@@ -246,6 +257,10 @@ function migrateWorldBooks(sqlite: Database.Database): void {
       user_id TEXT NOT NULL,
       name TEXT NOT NULL,
       is_global INTEGER NOT NULL DEFAULT 0,
+      scan_depth INTEGER,
+      token_budget INTEGER,
+      recursive_scanning INTEGER,
+      source_meta_json TEXT,
       created_at INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS master_world_books (

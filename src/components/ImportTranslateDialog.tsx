@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { CardSupportReport } from "@/lib/tavern/cardFeatures";
 
 /**
  * P11 导入角色卡的翻译确认弹窗。
@@ -11,6 +12,7 @@ export default function ImportTranslateDialog({
   cardName,
   fields,
   entries,
+  support,
   onChoose,
   onCancel,
 }: {
@@ -19,6 +21,8 @@ export default function ImportTranslateDialog({
   fields: number;
   /** 需要翻译的世界书条目数 */
   entries: number;
+  /** P1-5 导入预览的静态兼容性报告（旧版后端可能不返回） */
+  support?: CardSupportReport;
   onChoose: (translate: boolean) => void;
   onCancel: () => void;
 }) {
@@ -41,7 +45,7 @@ export default function ImportTranslateDialog({
       onClick={onCancel}
     >
       <div
-        className="border-gold-line bg-surface rounded-card w-full max-w-sm border p-4"
+        className="border-gold-line bg-surface rounded-card max-h-[85vh] w-full max-w-sm overflow-y-auto border p-4"
         style={{ boxShadow: "var(--inset-gold)" }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -55,6 +59,46 @@ export default function ImportTranslateDialog({
         <p className="text-fs-micro text-faint mt-2 leading-relaxed">
           翻译会忠实原文：格式、标记、语气都保留；原文若含R18 内容也如实译出，不做删改。
         </p>
+
+        {support && support.findings.length === 0 ? (
+          <p className="text-fs-micro text-success mt-3 leading-relaxed">
+            兼容检查通过：没有发现当前版本不支持的特性。
+            {support.supported.length > 0 ? (
+              <span className="text-faint"> 可直接使用：{support.supported.join("、")}</span>
+            ) : null}
+          </p>
+        ) : null}
+
+        {support && support.findings.length > 0 ? (
+          <div className="border-border-strong bg-surface-2 rounded-tile mt-3 border px-3 py-2">
+            <p className="text-fs-micro text-muted">酒馆兼容提示（不影响继续导入）</p>
+            <ul className="mt-1.5 space-y-1.5">
+              {support.findings.map((finding) => (
+                <li key={finding.id} className="text-fs-micro leading-relaxed break-words">
+                  <span
+                    className={
+                      finding.severity === "unsupported"
+                        ? "text-danger-text font-medium"
+                        : "text-gold font-medium"
+                    }
+                  >
+                    {finding.label}
+                  </span>
+                  {finding.count > 1 ? <span className="text-muted"> ×{finding.count}</span> : null}
+                  <span className="text-muted"> · {finding.detail}</span>
+                  {finding.examples && finding.examples.length > 0 ? (
+                    <span className="text-faint"> 例：{finding.examples.join(" · ")}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            {support.supported.length > 0 ? (
+              <p className="text-fs-micro text-faint mt-1.5 leading-relaxed">
+                已适配：{support.supported.join("、")}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
 
         <div className="mt-4 space-y-2">
           <button

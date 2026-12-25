@@ -251,3 +251,25 @@
 .ngd .ngd-wb-importarea { font-family: var(--n-mono); font-size: calc(10.5px * var(--ui-scale)); line-height: 1.65; }
 .ngd .ngd-wb-numinput { font-family: var(--n-mono); }
 .ngd .ngd-wb-retry { color: var(--n-ink); font-size: calc(10px * var(--ui-scale)); }
+
+/* ------------------------------------------------------------------ book config */
+
+.ngd-wb-config { margin-top: 13px; padding: 11px 12px 12px; border: 1px solid var(--n-line); border-radius: 14px; background: rgba(255, 255, 255, 0.018); }
+.ngd-wb-config-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.ngd-wb-config-title { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: calc(11.5px * var(--ui-scale)); font-weight: 600; letter-spacing: 0.02em; color: var(--n-text); }
+.ngd-wb-config-title > svg { color: var(--n-gold); }
+.ngd-wb-config-default { padding: 1px 6px; border: 1px solid var(--n-line); border-radius: 999px; font-family: var(--n-mono); font-size: calc(8px * var(--ui-scale)); font-weight: 400; color: var(--n-faint); white-space: nowrap; }
+.ngd-wb-config-sub { font-family: var(--n-mono); font-size: calc(8.5px * var(--ui-scale)); color: var(--n-faint); white-space: nowrap; }
+.ngd-wb-config-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; margin-top: 9px; }
+.ngd-wb-config-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ngd-wb-config-label { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; min-width: 0; font-size: calc(10px * var(--ui-scale)); color: var(--n-muted); }
+.ngd-wb-config-key { font-family: var(--n-mono); font-size: calc(7.5px * var(--ui-scale)); color: var(--n-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ngd-wb-config-hint { font-size: calc(9px * var(--ui-scale)); line-height: 1.55; color: var(--n-faint); }
+.ngd-wb-config-input.ngd-input { height: 32px; min-height: 32px; min-width: 0; padding: 4px 8px; font-size: calc(10.5px * var(--ui-scale)); }
+.ngd-wb-config-select.ngd-select { width: 100%; min-width: 0; min-height: 32px; padding: 4px 26px 4px 9px; font-size: calc(10.5px * var(--ui-scale)); background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%; }
+.ngd-wb-config-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 9px; }
+.ngd-wb-config-foot > .ngd-wb-config-hint { flex: 1 1 220px; min-width: 0; }
+.ngd-wb-config-error { margin-top: 8px; }
+@media (max-width: 980px) {
+  .ngd-wb-config-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+}

@@ -10,12 +10,15 @@ import Avatar from "@/components/Avatar";
 import ImportTranslateDialog from "@/components/ImportTranslateDialog";
 import { defaultDescriptor } from "@/components/PetDesigner";
 import type { PetDescriptor } from "@/lib/petCatalog";
+import type { CardSupportReport } from "@/lib/tavern/cardFeatures";
 
 interface PendingImport {
   card: unknown;
   name: string;
   fields: number;
   entries: number;
+  /** P1-5 导入预览的静态兼容性报告 */
+  support?: CardSupportReport;
 }
 
 /** /api/masters/forge 返回的完整人格卡（用于回填表单 + 落库时携带） */
@@ -398,7 +401,13 @@ export default function MastersPage() {
       cardAvatarRef.current = pv?.avatarFile ?? null;
       if (pv?.needed) {
         // 有外语提示词 → 弹窗询问
-        setPendingImport({ card: pv.card, name: pv.name, fields: pv.fields, entries: pv.entries });
+        setPendingImport({
+          card: pv.card,
+          name: pv.name,
+          fields: pv.fields,
+          entries: pv.entries,
+          support: pv.support,
+        });
         return;
       }
       // 无需翻译，直接落库
@@ -834,6 +843,7 @@ export default function MastersPage() {
           cardName={pendingImport.name}
           fields={pendingImport.fields}
           entries={pendingImport.entries}
+          support={pendingImport.support}
           onChoose={onTranslateChoice}
           onCancel={() => setPendingImport(null)}
         />

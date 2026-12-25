@@ -8,6 +8,7 @@ import {
   createBook,
   deleteBook,
   deleteBookEntry,
+  getWorldBook,
   listBookEntries,
   listBooksForMaster,
   listMastersForBook,
@@ -15,8 +16,10 @@ import {
   parseLorebook,
   renameBook,
   unassignBook,
+  updateWorldBookConfig,
   upsertBookEntry,
   estimateTokens,
+  type WorldBookConfig,
   type WorldBookInsert,
 } from "@/server/worldbook";
 
@@ -59,12 +62,14 @@ function masterNames(
  *      { action: "upsertEntry", bookId, entry }
  *      { action: "deleteEntry", id }
  *      { action: "import", bookId, json }
+ *      { action: "updateBookConfig", bookId, config: { scanDepth?, tokenBudget?, recursiveScanning? } }
  */
 export async function GET(req: NextRequest) {
   const { db, userId } = bootstrap();
   const bookId = req.nextUrl.searchParams.get("bookId");
   if (bookId) {
     const entries = listBookEntries(db, userId, bookId);
+    const book = getWorldBook(db, userId, bookId);
     const usedBy = masterNames(db, listMastersForBook(db, userId, bookId));
     // P9 token 预算可视化：估算常驻条目的固定占用（每回合都注入）
     const constantTokens = entries
@@ -78,6 +83,7 @@ export async function GET(req: NextRequest) {
       entries,
       usedBy,
       stats: { constantTokens, totalTokens, count: entries.length },
+      config: book?.config ?? { scanDepth: null, tokenBudget: null, recursiveScanning: null },
     });
   }
   return NextResponse.json({ books: listWorldBooks(db, userId) });
@@ -93,6 +99,7 @@ export async function POST(req: NextRequest) {
     id?: string;
     entry?: WorldBookInsert & { id?: string };
     json?: string;
+    config?: unknown;
   } | null;
   if (!body?.action) {
     return NextResponse.json({ error: "缺少 action" }, { status: 400 });
@@ -130,7 +137,7 @@ export async function POST(req: NextRequest) {
       let copied = 0;
       for (const b of sourceBooks) {
         const srcEntries = listBookEntries(db, userId, b.id);
-        const newBookId = createBook(db, userId, `${b.name}（副本）`);
+        const newBookId = createBook(db, userId, `${b.name}（副本）`, b.config);
         appendBookEntries(
           db,
           userId,
@@ -157,6 +164,40 @@ export async function POST(req: NextRequest) {
         copied++;
       }
       return NextResponse.json({ ok: true, copied });
+    }
+    case "updateBookConfig": {
+      if (!body.bookId) return bad("缺少 bookId");
+      const config = body.config;
+      if (!config || typeof config !== "object" || Array.isArray(config)) {
+        return bad("config 必须是对象");
+      }
+      const c = config as Record<string, unknown>;
+      const has = (key: string) => Object.prototype.hasOwnProperty.call(c, key);
+      const patch: Partial<WorldBookConfig> = {};
+      if (has("scanDepth") && c.scanDepth !== undefined) {
+        const v = c.scanDepth;
+        if (v !== null && (typeof v !== "number" || !Number.isFinite(v))) {
+          return bad("scanDepth 必须是有限数字或 null");
+        }
+        patch.scanDepth = v;
+      }
+      if (has("tokenBudget") && c.tokenBudget !== undefined) {
+        const v = c.tokenBudget;
+        if (v !== null && (typeof v !== "number" || !Number.isFinite(v))) {
+          return bad("tokenBudget 必须是有限数字或 null");
+        }
+        patch.tokenBudget = v;
+      }
+      if (has("recursiveScanning") && c.recursiveScanning !== undefined) {
+        const v = c.recursiveScanning;
+        if (v !== null && typeof v !== "boolean") {
+          return bad("recursiveScanning 必须是布尔值或 null");
+        }
+        patch.recursiveScanning = v;
+      }
+      const updated = updateWorldBookConfig(db, userId, body.bookId, patch);
+      if (!updated) return bad("世界书不存在");
+      return NextResponse.json({ ok: true, config: updated });
     }
     case "unassign": {
       if (!body.masterId || !body.bookId) return bad("缺少 masterId / bookId");

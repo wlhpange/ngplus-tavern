@@ -1,5 +1,11 @@
 import type { CharacterSummary } from "../character";
 import type { ReplyLengthTier } from "@/lib/chatReplyLength";
+import { fillStatusPlaceholders, type StatusSnapshot } from "@/lib/tavern/status";
+import { expandTavernMacros, type MacroRuntime } from "@/lib/tavern/macros";
+
+export type { MacroRuntime } from "@/lib/tavern/macros";
+
+type MacroTextExpander = (text: string) => string;
 
 /**
  * 系统提示词五层骨架（ 动态组装）
@@ -261,6 +267,36 @@ export function buildSampleLayer(persona: PersonaJson): string {
   return ["【语气样例，保持这种说话风格】", ...lines].join("\n");
 }
 
+/**
+ * [3.5 角色样例层] CC 卡自带的 mes_example（样例对话与叙事范例）。
+ * sample_dialogues 已存在时由 buildSampleLayer 负责，避免重复注入；
+ * mes_example 里的 {{char}}/{{user}} 展开成真实名字。
+ */
+export function buildExampleDialogueLayer(
+  persona: PersonaJson,
+  masterName: string,
+  userName?: string,
+  macroRuntime?: MacroRuntime,
+): string {
+  return buildExampleDialogueLayerWith(
+    persona,
+    createChatMacroExpander(masterName, userName, macroRuntime),
+  );
+}
+
+function buildExampleDialogueLayerWith(
+  persona: PersonaJson,
+  expand: MacroTextExpander,
+): string {
+  if (persona.sample_dialogues?.length) return "";
+  const example = persona.mes_example?.trim();
+  if (!example) return "";
+  return [
+    "【角色样例（对话与叙事范例）】",
+    expand(example),
+  ].join("\n");
+}
+
 /** [4 记忆层] memory 按类别聚合 */
 export function buildMemoryLayer(memories: MemoryEntry[]): string {
   if (!memories.length) return "";
@@ -406,6 +442,8 @@ export interface ChatPromptContext {
   userName?: string;
   /** 酒馆回复字数档位（1–3）；提供时由末尾硬性字数规则接管旧 2k~5k 建议 */
   replyLengthTier?: ReplyLengthTier;
+  /** P1-4 酒馆常用宏（random/pick/roll/time/date/weekday/newline）的注入运行时 */
+  macroRuntime?: MacroRuntime;
 }
 
 /**
@@ -423,15 +461,49 @@ export function expandCardMacros(
 }
 
 /**
+ * 提示词侧统一的宏展开入口：先 {{char}}/{{user}}，再 ST 常用宏。
+ * 供 chatTurn 的 worldbook at_depth / depth_prompt 等逐处调用（无共享 cache 简单版）。
+ */
+export function expandPromptMacros(
+  text: string,
+  charName: string,
+  userName?: string,
+  runtime?: MacroRuntime,
+): string {
+  return expandTavernMacros(expandCardMacros(text, charName, userName), runtime);
+}
+
+/**
  * 模型输出侧的宏清洗：先做宏替换，再删掉任何没认出来的 {{...}} 残留。
  * 任务/聊天两条管线在落库前都要过一遍（模型偶尔会照抄提示词里的宏）。
+ * 状态栏占位符（{{char_loc}} 等）先按快照填充，没有快照时走 STATUS_FALLBACKS，
+ * 最后才清理真正未知的宏。
  */
 export function expandReplyMacros(
   text: string,
   charName: string,
   userName?: string,
+  status?: StatusSnapshot | null,
+  macroRuntime?: MacroRuntime,
 ): string {
-  return expandCardMacros(text, charName, userName).replace(/\{\{[^{}]*\}\}/g, "");
+  const expanded = expandCardMacros(text, charName, userName);
+  const withTavern = expandTavernMacros(expanded, macroRuntime);
+  return fillStatusPlaceholders(withTavern, status).replace(/\{\{[^{}]*\}\}/g, "");
+}
+
+/**
+ * 一次提示词组装共用的宏展开器：先 {{char}}/{{user}}，再 ST 常用宏。
+ * cache 以宏字面量为键共享结果，保证同一次提示词内相同 random/roll 只求值一次
+ * （各层的 char/user 替换幂等，重复不会改变结果）。
+ */
+function createChatMacroExpander(
+  masterName: string,
+  userName?: string,
+  runtime?: MacroRuntime,
+): MacroTextExpander {
+  const cache = new Map<string, string>();
+  return (text: string) =>
+    expandTavernMacros(expandCardMacros(text, masterName, userName), runtime, cache);
 }
 
 /** [聊天·角色层] 自由角色扮演的锚点；R18 开关打开时与解禁准则合并为同一层 */
@@ -536,10 +608,20 @@ export function buildChatPrompt(ctx: ChatPromptContext): string {
     persona.backstory = undefined;
   }
   // 酒馆宏：{{char}}/{{user}} 在卡片字段与解禁层统一替换成真实名字
-  const expand = (s: string) =>
-    expandCardMacros(s, ctx.masterName, ctx.userName);
+  // 并接着展开 ST 常用宏（random/pick/roll/time/date/weekday/newline）。
+  const expand = createChatMacroExpander(
+    ctx.masterName,
+    ctx.userName,
+    ctx.macroRuntime,
+  );
   return [
-  buildCardSystemLayer(persona, ctx.masterName, ctx.adultContent === true, ctx.userName),
+  buildCardSystemLayerWith(
+    persona,
+    ctx.masterName,
+    ctx.adultContent === true,
+    ctx.userName,
+    expand,
+  ),
   expand(ctx.worldInfoBefore?.trim() ?? ""),
   expand(buildCardBodyLayer(persona)),
   expand(ctx.worldInfoAfter?.trim() ?? ""),
@@ -547,6 +629,7 @@ export function buildChatPrompt(ctx: ChatPromptContext): string {
   expand(ctx.userPersona?.trim() ?? ""),
   expand(buildChatStyleLayer()),
   expand(buildSampleLayer(persona)),
+  buildExampleDialogueLayerWith(persona, expand),
   expand(buildMemoryLayer(ctx.memories)),
   expand(persona.post_history_instructions?.trim() ?? ""),
   // Post-History / Jailbreak 位：R18 开启时在 PHI 之后追加附加规则（2k~5k 字）
@@ -564,15 +647,32 @@ export function buildCardSystemLayer(
   masterName: string,
   adult = false,
   userName?: string,
+  macroRuntime?: MacroRuntime,
+): string {
+  return buildCardSystemLayerWith(
+    persona,
+    masterName,
+    adult,
+    userName,
+    createChatMacroExpander(masterName, userName, macroRuntime),
+  );
+}
+
+function buildCardSystemLayerWith(
+  persona: PersonaJson,
+  masterName: string,
+  adult: boolean,
+  userName: string | undefined,
+  expand: MacroTextExpander,
 ): string {
   const original = buildChatRoleLayer(masterName, adult, userName);
   const sp = persona.system_prompt?.trim();
-  if (!sp) return original;
+  if (!sp) return expand(original);
   const merged = sp.includes("{{original}}")
     ? sp.replaceAll("{{original}}", original)
     : `${original}\n\n${sp}`;
-  // 卡 system_prompt 里也可能带 {{char}}/{{user}} 宏
-  return expandCardMacros(merged, masterName, userName);
+  // 先替换 {{original}}，再展开 {{char}}/{{user}} 与 ST 常用宏
+  return expand(merged);
 }
 
 /** [聊天·卡正文] description + scenario（世界书 before/after 锚点在 P2 夹其两侧） */

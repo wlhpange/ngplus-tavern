@@ -2,6 +2,13 @@
 
 import type { ReactNode } from "react";
 import { AlertTriangle, CheckCircle2, Info, X } from "lucide-react";
+import type {
+  CardSupportFinding,
+  CardSupportReport,
+  CardSupportSeverity,
+} from "@/lib/tavern/cardFeatures";
+
+export type { CardSupportFinding, CardSupportReport, CardSupportSeverity };
 
 export type PortraitVariant = "normal" | "alt";
 
@@ -42,6 +49,8 @@ export interface ImportPreview {
   entries: number;
   needed: boolean;
   avatarFile: string | null;
+  /** P1-5 导入预览的静态兼容性报告（旧版后端可能没有这个字段） */
+  support?: CardSupportReport;
   card: ImportedCard;
 }
 

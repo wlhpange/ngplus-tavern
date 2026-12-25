@@ -1,13 +1,14 @@
 "use client";
 
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { CheckCircle2, FileJson, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileJson, Upload } from "lucide-react";
 import { Badge, Btn, MasterPortrait, Modal, Spinner, Toggle } from "../ui";
 import {
   Notice,
   avatarPath,
   errorText,
   readJson,
+  type CardSupportReport,
   type ImportPreview,
   type ImportResult,
 } from "./shared";
@@ -16,6 +17,179 @@ type Phase = "pick" | "reading" | "preview" | "importing";
 
 function specLabel(spec: string): string {
   return spec ? spec.toUpperCase() : "V1";
+}
+
+/** P1-5 导入预览：静态兼容报告（纯 React 文本，不渲染卡内 HTML）。 */
+function CardSupportPanel({ support }: { support: CardSupportReport }) {
+  if (support.findings.length === 0) {
+    return (
+      <div
+        className="ngd-mst-importok"
+        style={{ alignItems: "flex-start", flexWrap: "wrap", columnGap: 8, rowGap: 2 }}
+      >
+        <CheckCircle2 size={13} strokeWidth={1.9} aria-hidden style={{ marginTop: 2 }} />
+        <span style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+          兼容检查通过：没有发现当前版本不支持的特性。
+        </span>
+        {support.supported.length > 0 ? (
+          <span style={{ color: "var(--n-faint)", fontSize: "calc(9.5px * var(--ui-scale))" }}>
+            可直接使用：{support.supported.join("、")}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <section
+      aria-label="酒馆兼容提示"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 7,
+        minWidth: 0,
+        padding: "10px 12px",
+        border: "1px solid var(--n-line-strong)",
+        borderRadius: 12,
+        background: "rgba(255, 255, 255, 0.025)",
+        overflowWrap: "anywhere",
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", flexWrap: "wrap", gap: 6 }}>
+        <AlertTriangle
+          size={13}
+          strokeWidth={1.9}
+          aria-hidden
+          style={{ flex: "0 0 auto", marginTop: 2, color: "var(--n-gold)" }}
+        />
+        <span
+          style={{
+            fontWeight: 600,
+            fontSize: "calc(10.5px * var(--ui-scale))",
+            color: "var(--n-ink)",
+          }}
+        >
+          酒馆兼容提示
+        </span>
+        <span
+          style={{
+            marginLeft: "auto",
+            color: "var(--n-faint)",
+            fontSize: "calc(9px * var(--ui-scale))",
+            lineHeight: 1.6,
+          }}
+        >
+          可以继续导入，以下特性可能不生效
+        </span>
+      </div>
+      <ul
+        style={{
+          display: "flex",
+          flexDirection: "column",
+          gap: 7,
+          margin: 0,
+          padding: 0,
+          listStyle: "none",
+        }}
+      >
+        {support.findings.map((finding) => {
+          const danger = finding.severity === "unsupported";
+          const tone = danger ? "var(--n-danger)" : "var(--n-gold)";
+          return (
+            <li
+              key={finding.id}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 2,
+                minWidth: 0,
+                paddingLeft: 9,
+                borderLeft: "2px solid " + tone,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "baseline",
+                  flexWrap: "wrap",
+                  columnGap: 6,
+                  rowGap: 1,
+                }}
+              >
+                <span
+                  style={{
+                    fontWeight: 600,
+                    color: tone,
+                    fontSize: "calc(10.5px * var(--ui-scale))",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {finding.label}
+                </span>
+                {finding.count > 1 ? (
+                  <span
+                    style={{
+                      color: "var(--n-muted)",
+                      fontFamily: "var(--n-mono)",
+                      fontSize: "calc(9px * var(--ui-scale))",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    ×{finding.count}
+                  </span>
+                ) : null}
+                <span
+                  style={{
+                    marginLeft: "auto",
+                    color: tone,
+                    fontSize: "calc(8.5px * var(--ui-scale))",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {danger ? "不支持" : "部分支持"}
+                </span>
+              </div>
+              <p
+                style={{
+                  color: "var(--n-muted)",
+                  fontSize: "calc(10px * var(--ui-scale))",
+                  lineHeight: 1.65,
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {finding.detail}
+              </p>
+              {finding.examples && finding.examples.length > 0 ? (
+                <p
+                  style={{
+                    color: "var(--n-faint)",
+                    fontFamily: "var(--n-mono)",
+                    fontSize: "calc(8.5px * var(--ui-scale))",
+                    lineHeight: 1.6,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  例：{finding.examples.join(" · ")}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {support.supported.length > 0 ? (
+        <p
+          style={{
+            color: "var(--n-faint)",
+            fontSize: "calc(9px * var(--ui-scale))",
+            lineHeight: 1.6,
+            overflowWrap: "anywhere",
+          }}
+        >
+          已适配：{support.supported.join("、")}
+        </p>
+      ) : null}
+    </section>
+  );
 }
 
 /**
@@ -280,6 +454,9 @@ export function ImportCardDialog({
                 没有检测到外文内容，可以直接请入协会。
               </p>
             )}
+
+            {/* P1-5 酒馆特性兼容报告：确认导入前给用户一个预期 */}
+            {preview.support ? <CardSupportPanel support={preview.support} /> : null}
 
             <p className="ngd-mst-importnote">
               导入后可随时在会长卡上换肖像、改开场白；删除这位会长会一并删除它的世界书与酒馆对话。

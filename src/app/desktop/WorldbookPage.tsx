@@ -25,6 +25,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Upload,
   Users,
@@ -51,10 +52,17 @@ import "./WorldbookPage.css";
 
 // MARK: - Types (kept local on purpose; server modules must not be imported here)
 
+interface BookConfig {
+  scanDepth: number | null;
+  tokenBudget: number | null;
+  recursiveScanning: boolean | null;
+}
+
 interface Book {
   id: string;
   name: string;
   entryCount: number;
+  config?: Partial<BookConfig> | null;
 }
 
 type EntryPosition = "before" | "after" | "at_depth";
@@ -95,6 +103,7 @@ interface DetailState {
   entries: Entry[];
   usedBy: UsedBy[];
   stats: Stats;
+  config: BookConfig;
 }
 
 interface Draft {
@@ -120,6 +129,7 @@ interface DetailPayload {
   entries?: Entry[];
   usedBy?: UsedBy[];
   stats?: Partial<Stats> | null;
+  config?: Partial<BookConfig> | null;
 }
 
 interface MutationPayload {
@@ -127,6 +137,7 @@ interface MutationPayload {
   id?: string;
   imported?: number;
   copied?: number;
+  config?: Partial<BookConfig> | null;
 }
 
 type BookAction = "create" | "rename" | "delete" | null;
@@ -154,6 +165,20 @@ const EMPTY_DRAFT: Draft = {
   position: "before",
   depth: "4",
   role: "system",
+};
+
+type RecursiveDraft = "default" | "on" | "off";
+
+interface BookConfigDraft {
+  scanDepth: string;
+  tokenBudget: string;
+  recursiveScanning: RecursiveDraft;
+}
+
+const EMPTY_CONFIG_DRAFT: BookConfigDraft = {
+  scanDepth: "",
+  tokenBudget: "",
+  recursiveScanning: "default",
 };
 
 // MARK: - API helpers
@@ -201,6 +226,55 @@ function getDetail(bookId: string): Promise<DetailPayload> {
 function errorText(err: unknown, fallback = "操作失败，请稍后再试。"): string {
   if (err instanceof Error && err.message) return err.message;
   return fallback;
+}
+
+/** The detail payload may omit config (or send null); fall back to the three defaults. */
+function normalizeBookConfig(raw: unknown): BookConfig {
+  const source =
+    raw && typeof raw === "object" ? (raw as Partial<Record<keyof BookConfig, unknown>>) : {};
+  return {
+    scanDepth:
+      typeof source.scanDepth === "number" && Number.isFinite(source.scanDepth)
+        ? source.scanDepth
+        : null,
+    tokenBudget:
+      typeof source.tokenBudget === "number" && Number.isFinite(source.tokenBudget)
+        ? source.tokenBudget
+        : null,
+    recursiveScanning: typeof source.recursiveScanning === "boolean" ? source.recursiveScanning : null,
+  };
+}
+
+function configToDraft(config: BookConfig): BookConfigDraft {
+  return {
+    scanDepth: typeof config.scanDepth === "number" ? String(config.scanDepth) : "",
+    tokenBudget: typeof config.tokenBudget === "number" ? String(config.tokenBudget) : "",
+    recursiveScanning:
+      config.recursiveScanning === true ? "on" : config.recursiveScanning === false ? "off" : "default",
+  };
+}
+
+function configUsesDefaults(config: BookConfig): boolean {
+  return config.scanDepth === null && config.tokenBudget === null && config.recursiveScanning === null;
+}
+
+/** Blank means null (follow the server default); otherwise require an integer in range. */
+function parseConfigNumber(
+  raw: string,
+  label: string,
+  min: number,
+  max: number,
+): { value: number | null; error: string | null } {
+  const text = raw.trim();
+  if (text === "") return { value: null, error: null };
+  if (!/^[+-]?\d+$/.test(text)) {
+    return { value: null, error: `${label}需要是整数；留空表示使用默认。` };
+  }
+  const value = Number(text);
+  if (!Number.isSafeInteger(value) || value < min || value > max) {
+    return { value: null, error: `${label}需在 ${min}–${max} 之间的整数；留空表示使用默认。` };
+  }
+  return { value, error: null };
 }
 
 function splitKeys(raw: string): string[] {
@@ -817,6 +891,10 @@ export default function WorldbookPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
 
+  const [configDraft, setConfigDraft] = useState<BookConfigDraft>(EMPTY_CONFIG_DRAFT);
+  const [configSaving, setConfigSaving] = useState(false);
+  const [configError, setConfigError] = useState<string | null>(null);
+
   const [actionBusy, setActionBusy] = useState<BookAction>(null);
   const [assignBusyId, setAssignBusyId] = useState<string | null>(null);
   const [entryBusyId, setEntryBusyId] = useState<string | null>(null);
@@ -869,6 +947,8 @@ export default function WorldbookPage() {
       setDetail(null);
       setDetailError(null);
       setDetailLoading(true);
+      setConfigDraft(EMPTY_CONFIG_DRAFT);
+      setConfigError(null);
     }
     try {
       const data = await getDetail(bookId);
@@ -877,6 +957,7 @@ export default function WorldbookPage() {
       const usedBy = (Array.isArray(data.usedBy) ? data.usedBy : []).filter(
         (item): item is UsedBy => Boolean(item) && typeof item.id === "string" && typeof item.name === "string",
       );
+      const config = normalizeBookConfig(data.config);
       setDetail({
         bookId,
         entries,
@@ -886,7 +967,9 @@ export default function WorldbookPage() {
           constantTokens: typeof data.stats?.constantTokens === "number" ? data.stats.constantTokens : 0,
           totalTokens: typeof data.stats?.totalTokens === "number" ? data.stats.totalTokens : 0,
         },
+        config,
       });
+      if (!keep) setConfigDraft(configToDraft(config));
       setDetailError(null);
       return true;
     } catch (err) {
@@ -933,6 +1016,24 @@ export default function WorldbookPage() {
     [books, activeBookId],
   );
   const shownDetail = detail && detail.bookId === activeBookId ? detail : null;
+  const detailConfigBookId = shownDetail?.bookId ?? null;
+  const detailConfigScan = shownDetail?.config.scanDepth ?? null;
+  const detailConfigBudget = shownDetail?.config.tokenBudget ?? null;
+  const detailConfigRecursive = shownDetail?.config.recursiveScanning ?? null;
+
+  // Keep the editor in sync when the previewed book or its persisted config changes,
+  // without discarding a draft just because an unrelated detail refresh came back.
+  useEffect(() => {
+    if (!detailConfigBookId) return;
+    setConfigDraft({
+      scanDepth: detailConfigScan === null ? "" : String(detailConfigScan),
+      tokenBudget: detailConfigBudget === null ? "" : String(detailConfigBudget),
+      recursiveScanning:
+        detailConfigRecursive === null ? "default" : detailConfigRecursive ? "on" : "off",
+    });
+    setConfigError(null);
+  }, [detailConfigBookId, detailConfigScan, detailConfigBudget, detailConfigRecursive]);
+
   const activeIndex = activeBook && books ? books.findIndex((book) => book.id === activeBook.id) : -1;
   const sortedEntries = useMemo(() => {
     if (!shownDetail) return [];
@@ -955,7 +1056,8 @@ export default function WorldbookPage() {
 
   // Any in-flight write refreshes the book it started on; block switching books
   // meanwhile so an old book's refresh cannot capture a newly selected book.
-  actionLockRef.current = actionBusy !== null || assignBusyId !== null || entryBusyId !== null || cloneBusy;
+  actionLockRef.current =
+    actionBusy !== null || assignBusyId !== null || entryBusyId !== null || cloneBusy || configSaving;
 
   const selectBook = useCallback((id: string) => {
     if (actionLockRef.current) return;
@@ -974,6 +1076,42 @@ export default function WorldbookPage() {
   const retryDetail = useCallback(() => {
     if (activeBookId) void loadDetail(activeBookId);
   }, [activeBookId, loadDetail]);
+
+  async function saveBookConfig() {
+    if (!shownDetail || configSaving) return;
+    const scan = parseConfigNumber(configDraft.scanDepth, "扫描深度", 0, 100);
+    const budget = parseConfigNumber(configDraft.tokenBudget, "Token 预算", 0, 8192);
+    const validation = [scan.error, budget.error].filter(Boolean).join(" ");
+    if (validation) {
+      setConfigError(validation);
+      return;
+    }
+    const nextConfig: BookConfig = {
+      scanDepth: scan.value,
+      tokenBudget: budget.value,
+      recursiveScanning:
+        configDraft.recursiveScanning === "default" ? null : configDraft.recursiveScanning === "on",
+    };
+    const bookId = shownDetail.bookId;
+    setConfigSaving(true);
+    setConfigError(null);
+    try {
+      const result = await postWorldbook({ action: "updateBookConfig", bookId, config: nextConfig });
+      const saved = normalizeBookConfig(result.config ?? nextConfig);
+      setDetail((prev) => (prev && prev.bookId === bookId ? { ...prev, config: saved } : prev));
+      setBooks((prev) =>
+        prev ? prev.map((book) => (book.id === bookId ? { ...book, config: saved } : book)) : prev,
+      );
+      setConfigDraft(configToDraft(saved));
+      toast("书级配置已保存。", "success");
+    } catch (err) {
+      const message = errorText(err, "书级配置没能保存。");
+      setConfigError(message);
+      toast(`保存配置失败：${message}`, "error");
+    } finally {
+      setConfigSaving(false);
+    }
+  }
 
   const handleNewBook = useCallback(async () => {
     if (actionBusyRef.current) return;
@@ -1385,7 +1523,7 @@ export default function WorldbookPage() {
               size="xs"
               icon={<Pencil size={11} strokeWidth={1.8} />}
               loading={actionBusy === "rename"}
-              disabled={actionBusy !== null}
+              disabled={actionBusy !== null || configSaving}
               onClick={() => void handleRename()}
             >
               改名
@@ -1395,7 +1533,7 @@ export default function WorldbookPage() {
               size="xs"
               icon={<Trash2 size={12} strokeWidth={1.8} />}
               loading={actionBusy === "delete"}
-              disabled={actionBusy !== null}
+              disabled={actionBusy !== null || configSaving}
               onClick={() => void handleDelete()}
               className="ngd-wb-dangerbtn"
             >
@@ -1422,6 +1560,110 @@ export default function WorldbookPage() {
           </div>
         </div>
         <p className="ngd-wb-statnote">按字数估算，仅作预算参考；超出预算时会自动截断，停用的条目不参与注入。</p>
+
+        <section className="ngd-wb-config" aria-label="书级配置">
+          <div className="ngd-wb-config-head">
+            <div className="ngd-wb-config-title">
+              <SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden />
+              <span>书级配置</span>
+              {configUsesDefaults(detailData.config) ? (
+                <span className="ngd-wb-config-default">当前使用默认值</span>
+              ) : null}
+            </div>
+            <span className="ngd-wb-config-sub">留空跟随默认</span>
+          </div>
+          <div className="ngd-wb-config-grid">
+            <label className="ngd-wb-config-field">
+              <span className="ngd-wb-config-label">
+                <span>扫描深度</span>
+                <span className="ngd-wb-config-key">scan_depth</span>
+              </span>
+              <input
+                className="ngd-input ngd-wb-numinput ngd-wb-config-input"
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                inputMode="numeric"
+                placeholder="默认 2"
+                aria-label="扫描深度（0–100）"
+                value={configDraft.scanDepth}
+                disabled={configSaving}
+                onChange={(event) => {
+                  setConfigDraft((prev) => ({ ...prev, scanDepth: event.target.value }));
+                  if (configError) setConfigError(null);
+                }}
+              />
+            </label>
+            <label className="ngd-wb-config-field">
+              <span className="ngd-wb-config-label">
+                <span>Token 预算</span>
+                <span className="ngd-wb-config-key">token_budget</span>
+              </span>
+              <input
+                className="ngd-input ngd-wb-numinput ngd-wb-config-input"
+                type="number"
+                min={0}
+                max={8192}
+                step={1}
+                inputMode="numeric"
+                placeholder="默认 1500"
+                aria-label="Token 预算（0–8192）"
+                value={configDraft.tokenBudget}
+                disabled={configSaving}
+                onChange={(event) => {
+                  setConfigDraft((prev) => ({ ...prev, tokenBudget: event.target.value }));
+                  if (configError) setConfigError(null);
+                }}
+              />
+              <span className="ngd-wb-config-hint">影响本书每回合注入的世界书内容上限。</span>
+            </label>
+            <label className="ngd-wb-config-field">
+              <span className="ngd-wb-config-label">
+                <span>递归扫描</span>
+                <span className="ngd-wb-config-key">recursive_scanning</span>
+              </span>
+              <select
+                className="ngd-select ngd-wb-config-select"
+                aria-label="递归扫描"
+                value={configDraft.recursiveScanning}
+                disabled={configSaving}
+                onChange={(event) => {
+                  setConfigDraft((prev) => ({
+                    ...prev,
+                    recursiveScanning: event.target.value as RecursiveDraft,
+                  }));
+                  if (configError) setConfigError(null);
+                }}
+              >
+                <option value="default">默认（开）</option>
+                <option value="on">开启</option>
+                <option value="off">关闭</option>
+              </select>
+              <span className="ngd-wb-config-hint">命中后继续沿关联条目递归触发。</span>
+            </label>
+          </div>
+          <div className="ngd-wb-config-foot">
+            <span className="ngd-wb-config-hint">
+              留空即使用默认值：扫描深度 2 · Token 预算 1500 · 递归扫描开启。
+            </span>
+            <Btn
+              tone="gold"
+              size="xs"
+              icon={<Check size={12} strokeWidth={2.2} />}
+              loading={configSaving}
+              disabled={configSaving}
+              onClick={() => void saveBookConfig()}
+            >
+              保存配置
+            </Btn>
+          </div>
+          {configError ? (
+            <div className="ngd-wb-config-error">
+              <ErrorNote message={configError} />
+            </div>
+          ) : null}
+        </section>
 
         <section className="ngd-wb-assign" aria-label="挂载会长">
           <div className="ngd-wb-assign-head">
@@ -1631,7 +1873,13 @@ export default function WorldbookPage() {
                     key={book.id}
                     book={book}
                     active={book.id === activeBookId}
-                    disabled={actionBusy !== null || assignBusyId !== null || entryBusyId !== null || cloneBusy}
+                    disabled={
+                      actionBusy !== null ||
+                      assignBusyId !== null ||
+                      entryBusyId !== null ||
+                      cloneBusy ||
+                      configSaving
+                    }
                     onSelect={selectBook}
                   />
                 ))}

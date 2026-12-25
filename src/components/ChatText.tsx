@@ -7,7 +7,8 @@
  * 这里用 lazy 拆出 MarkdownBody，聊天消息出现时才加载；加载完成前先显示纯文本。
  * 历史消息正文不变时也不重复渲染（memo）。
  *
- * 安全：MarkdownBody 使用 rehype-sanitize 白名单，且不挂 rehype-raw。
+ * 安全：MarkdownBody 先由 rehype-raw 解析原始 HTML（含酒馆状态栏），再经
+ * rehype-sanitize 白名单与内联 style 白名单过滤；不执行脚本、不加载任意 CSS URL。
  */
 
 import { Suspense, lazy, memo } from "react";
