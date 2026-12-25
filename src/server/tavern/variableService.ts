@@ -33,6 +33,7 @@ import {
   initialStatusSnapshot,
   loadLatestStatusSnapshot,
 } from "./statusService";
+import { MAX_RESULT_PATCHES } from "../../lib/tavern/scriptSandbox";
 
 export interface SessionVariableState {
   sessionId: string;
@@ -452,6 +453,196 @@ export function applyUserVariablePatch(
       ok: false,
       code: "error",
       error: e instanceof Error ? e.message : "变量更新失败",
+    };
+  }
+}
+
+/**
+ * P2-2 脚本变量 patch（仅由 /api/chat/sandbox 在权限与归属校验通过后调用）：
+ * - 整笔校验：validateVariablePatches（未知 key / 保留字 / 重复 / 非法类型 / 超限一律整笔拒绝，
+ *   无任何写入）；expectedRevision 必须等于当前 varsRevision；
+ * - 事务内 CAS（varsRevision 精确匹配才推进）并逐条写入：value 写入 source="script" 并 +1 revision；
+ *   reset:true 可删除已有非用户行（同样推进 revision）；
+ * - source="user" 的现有行受保护：既不能覆盖也不能被脚本 reset；跳过并在 skipped 中返回 key；
+ * - 只有真正发生写入（ops 非空）才把 revision +1；空 patches / 全 skipped / 全为相同脚本值 no-op 时不 +1；
+ * - 全部改动在一个事务里，失败整体回滚。不在此处做 legacy 迁移（避免在失败路径产生副作用）。
+ */
+export interface ScriptVariablePatchInput {
+  expectedRevision: number;
+  patches?: unknown;
+}
+
+export type ApplyScriptVariablePatchResult =
+  | { ok: true; state: SessionVariableState; skipped: string[] }
+  | {
+      ok: false;
+      code: "conflict";
+      error: string;
+      revision: number;
+      state: SessionVariableState;
+    }
+  | { ok: false; code: "validation" | "not_found" | "error"; error: string };
+
+export function applyScriptVariablePatch(
+  db: Db,
+  userId: string,
+  sessionId: string,
+  input: ScriptVariablePatchInput,
+): ApplyScriptVariablePatchResult {
+  try {
+    const expectedRevision = input?.expectedRevision;
+    if (
+      typeof expectedRevision !== "number" ||
+      !Number.isInteger(expectedRevision) ||
+      expectedRevision < 0
+    ) {
+      return { ok: false, code: "validation", error: "expectedRevision 必须是非负整数" };
+    }
+
+    // 只读读取（不迁移、不写入）做会话归属 / revision / 整笔校验。
+    const readOnly = readStateWithoutMigration(db, userId, sessionId);
+    if (!readOnly) {
+      return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
+    }
+    if (readOnly.revision !== expectedRevision) {
+      return {
+        ok: false,
+        code: "conflict",
+        error: CONFLICT_ERROR,
+        revision: readOnly.revision,
+        state: readOnly,
+      };
+    }
+    const check = validateVariablePatches(input?.patches, readOnly.fields);
+    if (!check.ok) return { ok: false, code: "validation", error: check.error };
+    // 权威数量上限：即使绕过浏览器协议直接调 API，也不能超过脚本单次 16 条 patch。
+    if (check.patches.length > MAX_RESULT_PATCHES) {
+      return {
+        ok: false,
+        code: "validation",
+        error: "一次最多提交 " + MAX_RESULT_PATCHES + " 条脚本变量修改",
+      };
+    }
+    if (check.patches.length === 0) {
+      return { ok: true, state: readOnly, skipped: [] };
+    }
+
+    let conflict = false;
+    let missing = false;
+    let skipped: string[] = [];
+
+    tx(db, () => {
+      const current = db
+        .select({ varsRevision: chatSessions.varsRevision })
+        .from(chatSessions)
+        .where(and(eq(chatSessions.id, sessionId), eq(chatSessions.userId, userId)))
+        .get();
+      if (!current) {
+        missing = true;
+        return;
+      }
+      if (Number(current.varsRevision ?? 0) !== expectedRevision) {
+        conflict = true;
+        return;
+      }
+
+      const rows = loadVariableRows(db, userId, sessionId);
+      const existingByKey = new Map(rows.map((r) => [r.fieldKey, r]));
+      const ops: NormalizedVariablePatch[] = [];
+      const localSkipped: string[] = [];
+      for (const patch of check.patches) {
+        const existing = existingByKey.get(patch.key);
+        // 保护用户手动值：source=user 的行脚本既不能覆盖也不能删除。
+        if (existing && existing.source === "user") {
+          localSkipped.push(patch.key);
+          continue;
+        }
+        if (patch.value === null) {
+          // reset：已有非用户行才删除；本来就没有行是 no-op。
+          if (!existing) continue;
+          ops.push(patch);
+          continue;
+        }
+        // 已经是相同脚本值：无意义写入，不推进 revision。
+        if (existing && existing.source === "script" && existing.value === patch.value) continue;
+        ops.push(patch);
+      }
+      skipped = localSkipped;
+      if (ops.length === 0) return;
+
+      const bump = db
+        .update(chatSessions)
+        .set({ varsRevision: expectedRevision + 1 })
+        .where(
+          and(
+            eq(chatSessions.id, sessionId),
+            eq(chatSessions.userId, userId),
+            eq(chatSessions.varsRevision, expectedRevision),
+          ),
+        )
+        .run();
+      if (bump.changes !== 1) {
+        conflict = true;
+        return;
+      }
+
+      const now = Date.now();
+      for (const op of ops) {
+        if (op.value === null) {
+          db.delete(chatSessionVariables)
+            .where(
+              and(
+                eq(chatSessionVariables.userId, userId),
+                eq(chatSessionVariables.sessionId, sessionId),
+                eq(chatSessionVariables.fieldKey, op.key),
+              ),
+            )
+            .run();
+          continue;
+        }
+        db.insert(chatSessionVariables)
+          .values({
+            sessionId,
+            userId,
+            fieldKey: op.key,
+            value: op.value,
+            source: "script",
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: [chatSessionVariables.sessionId, chatSessionVariables.fieldKey],
+            set: { value: op.value, source: "script", updatedAt: now },
+          })
+          .run();
+      }
+    });
+
+    if (missing) {
+      return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
+    }
+    if (conflict) {
+      const fresh = readStateWithoutMigration(db, userId, sessionId);
+      if (!fresh) {
+        return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
+      }
+      return {
+        ok: false,
+        code: "conflict",
+        error: CONFLICT_ERROR,
+        revision: fresh.revision,
+        state: fresh,
+      };
+    }
+    const next = readStateWithoutMigration(db, userId, sessionId);
+    if (!next) {
+      return { ok: false, code: "not_found", error: "会话不存在或不属于当前用户" };
+    }
+    return { ok: true, state: next, skipped };
+  } catch (e) {
+    return {
+      ok: false,
+      code: "error",
+      error: e instanceof Error ? e.message : "脚本变量更新失败",
     };
   }
 }

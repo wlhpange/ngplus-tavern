@@ -13,17 +13,27 @@
  */
 
 import { Suspense, lazy, memo } from "react";
+import type { FrameAction } from "@/lib/tavern/iframeSandbox";
 
 const MarkdownBody = lazy(() => import("./MarkdownBody"));
 
-function ChatText({ text, scopeId }: { text: string; scopeId?: string }) {
+function ChatText({
+  text,
+  scopeId,
+  onFrameAction,
+}: {
+  text: string;
+  scopeId?: string;
+  /** 可选：sandbox iframe 前端卡经 host 校验后的动作（不传时仍派发 window CustomEvent） */
+  onFrameAction?: (action: FrameAction) => void;
+}) {
   // 宏兜底：服务端已替换 {{user}}/{{char}}，这里清掉任何残留的 {{...}}
   const clean = text.replace(/\{\{[^{}]*\}\}/g, "");
   return (
     <Suspense
       fallback={<span className="whitespace-pre-wrap break-words">{clean}</span>}
     >
-      <MarkdownBody text={clean} scopeId={scopeId} />
+      <MarkdownBody text={clean} scopeId={scopeId} onFrameAction={onFrameAction} />
     </Suspense>
   );
 }

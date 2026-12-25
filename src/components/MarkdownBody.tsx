@@ -19,6 +19,7 @@
 
 import * as React from "react";
 import Markdown from "react-markdown";
+import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -31,6 +32,12 @@ import {
   rewriteClassValue,
   SCOPED_CLASS_NAME_PATTERN,
 } from "@/lib/tavern/scopedCss";
+import TavernCardFrame from "@/components/TavernCardFrame";
+import {
+  DEFAULT_FRAME_HEIGHT,
+  splitTavernFrameBlocks,
+  type FrameAction,
+} from "@/lib/tavern/iframeSandbox";
 
 /** 只允许状态栏命名空间下的 id，防止 DOM clobbering（如 id="body" / id="forms"） */
 const STCI_ID_PATTERN = /^stci_[a-zA-Z0-9_-]+$/;
@@ -285,8 +292,197 @@ function splitTableCellProps<P extends { node?: unknown; children?: React.ReactN
 
 const IMG_CLASS = "my-1 max-w-full rounded-btn border border-border";
 
-function MarkdownBody({ text, scopeId }: { text: string; scopeId?: string }) {
+const MARKDOWN_COMPONENTS: Components = {
+  a: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <a
+        {...rest}
+        target="_blank"
+        rel="noopener noreferrer"
+        className={mergeClassName("text-accent underline", rest.className)}
+      >
+        {children}
+      </a>
+    );
+  },
+  img: (props) => {
+    const { children, className, alt, ...rest } = withoutNode(props);
+    void children;
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img {...rest} alt={alt ?? ""} className={mergeClassName(IMG_CLASS, className)} />
+    );
+  },
+  p: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <p {...rest} className={mergeClassName("leading-relaxed", rest.className)}>
+        {children}
+      </p>
+    );
+  },
+  ul: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <ul {...rest} className={mergeClassName("list-disc pl-5 leading-relaxed", rest.className)}>
+        {children}
+      </ul>
+    );
+  },
+  ol: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <ol {...rest} className={mergeClassName("list-decimal pl-5 leading-relaxed", rest.className)}>
+        {children}
+      </ol>
+    );
+  },
+  li: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <li {...rest} className={mergeClassName("my-0.5", rest.className)}>
+        {children}
+      </li>
+    );
+  },
+  blockquote: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <blockquote
+        {...rest}
+        className={mergeClassName("border-l-2 border-border pl-3 text-muted", rest.className)}
+      >
+        {children}
+      </blockquote>
+    );
+  },
+  h1: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <p {...rest} className={mergeClassName("font-display text-fs-h3", rest.className)}>
+        {children}
+      </p>
+    );
+  },
+  h2: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <p {...rest} className={mergeClassName("font-display text-fs-h3", rest.className)}>
+        {children}
+      </p>
+    );
+  },
+  h3: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <p {...rest} className={mergeClassName("font-semibold", rest.className)}>
+        {children}
+      </p>
+    );
+  },
+  h4: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <p {...rest} className={mergeClassName("font-semibold", rest.className)}>
+        {children}
+      </p>
+    );
+  },
+  h5: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <p {...rest} className={mergeClassName("font-semibold", rest.className)}>
+        {children}
+      </p>
+    );
+  },
+  h6: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <p {...rest} className={mergeClassName("font-semibold", rest.className)}>
+        {children}
+      </p>
+    );
+  },
+  code: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <code
+        {...rest}
+        className={mergeClassName(
+          "rounded-chip bg-surface-3 px-1 py-0.5 font-numeric text-fs-micro",
+          rest.className,
+        )}
+      >
+        {children}
+      </code>
+    );
+  },
+  pre: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <pre
+        {...rest}
+        className={mergeClassName(
+          "my-1 overflow-x-auto rounded-tile bg-surface-3 p-2 text-fs-micro leading-relaxed",
+          rest.className,
+        )}
+      >
+        {children}
+      </pre>
+    );
+  },
+  hr: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    void children;
+    return <hr {...rest} className={mergeClassName("border-border my-2", rest.className)} />;
+  },
+  table: (props) => {
+    const { children, ...rest } = withoutNode(props);
+    return (
+      <div className="my-1 overflow-x-auto">
+        <table {...rest} className={mergeClassName("border-collapse text-fs-micro", rest.className)}>
+          {children}
+        </table>
+      </div>
+    );
+  },
+  th: (props) => {
+    const { children, rest, verticalAlignProps } = splitTableCellProps(props);
+    return (
+      <th
+        {...rest}
+        {...verticalAlignProps}
+        className={mergeClassName("border border-border px-2 py-0.5 text-left", rest.className)}
+      >
+        {children}
+      </th>
+    );
+  },
+  td: (props) => {
+    const { children, rest, verticalAlignProps } = splitTableCellProps(props);
+    return (
+      <td {...rest} {...verticalAlignProps} className={mergeClassName("border border-border px-2 py-0.5", rest.className)}>
+        {children}
+      </td>
+    );
+  },
+};
+
+function MarkdownBody({
+  text,
+  scopeId,
+  onFrameAction,
+}: {
+  text: string;
+  scopeId?: string;
+  onFrameAction?: (action: FrameAction) => void;
+}) {
   const { strippedText, blocks } = React.useMemo(() => extractStyleBlocks(text), [text]);
+  // P2-3：style 提取之后、Markdown 解析之前，把围栏里的 tavern-frame 拆出来。
+  // 围栏内的 <style> 已在 extractStyleBlocks 中被围栏掩码跳过，不会被 scoped CSS 抽走。
+  const { segments } = React.useMemo(() => splitTavernFrameBlocks(strippedText), [strippedText]);
   // 同输入 SSR/客户端稳定：传入 scopeId 用其哈希，否则按去掉 style 后的正文 + CSS 哈希。
   const scope = React.useMemo(() => {
     const seed = typeof scopeId === "string" && scopeId.length > 0
@@ -304,197 +500,56 @@ function MarkdownBody({ text, scopeId }: { text: string; scopeId?: string }) {
     return chunks.join("\n");
   }, [blocks, scope]);
 
+  // 没有任何 frame 改动时走原来的单 Markdown 路径：输出与接入前逐字符一致。
+  const usesSegmentLayout = !(
+    segments.length === 1 &&
+    segments[0].kind === "markdown" &&
+    segments[0].text === strippedText
+  );
+
   return (
     <div className="chat-md break-words" data-tavern-scope={scope}>
       {scopedCss ? <style>{scopedCss}</style> : null}
-      <Markdown
-        remarkPlugins={[remarkGfm, [remarkRecoverStciHtml, strippedText]]}
-        rehypePlugins={[
-          rehypeRaw,
-          [rehypeScopeClassNames, scope],
-          [rehypeSanitize, SCHEMA],
-          rehypeSafeInlineStyles,
-        ]}
-        components={{
-          a: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <a
-                {...rest}
-                target="_blank"
-                rel="noopener noreferrer"
-                className={mergeClassName("text-accent underline", rest.className)}
-              >
-                {children}
-              </a>
-            );
-          },
-          img: (props) => {
-            const { children, className, alt, ...rest } = withoutNode(props);
-            void children;
-            return (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img {...rest} alt={alt ?? ""} className={mergeClassName(IMG_CLASS, className)} />
-            );
-          },
-          p: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <p {...rest} className={mergeClassName("leading-relaxed", rest.className)}>
-                {children}
-              </p>
-            );
-          },
-          ul: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <ul {...rest} className={mergeClassName("list-disc pl-5 leading-relaxed", rest.className)}>
-                {children}
-              </ul>
-            );
-          },
-          ol: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <ol {...rest} className={mergeClassName("list-decimal pl-5 leading-relaxed", rest.className)}>
-                {children}
-              </ol>
-            );
-          },
-          li: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <li {...rest} className={mergeClassName("my-0.5", rest.className)}>
-                {children}
-              </li>
-            );
-          },
-          blockquote: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <blockquote
-                {...rest}
-                className={mergeClassName("border-l-2 border-border pl-3 text-muted", rest.className)}
-              >
-                {children}
-              </blockquote>
-            );
-          },
-          h1: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <p {...rest} className={mergeClassName("font-display text-fs-h3", rest.className)}>
-                {children}
-              </p>
-            );
-          },
-          h2: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <p {...rest} className={mergeClassName("font-display text-fs-h3", rest.className)}>
-                {children}
-              </p>
-            );
-          },
-          h3: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <p {...rest} className={mergeClassName("font-semibold", rest.className)}>
-                {children}
-              </p>
-            );
-          },
-          h4: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <p {...rest} className={mergeClassName("font-semibold", rest.className)}>
-                {children}
-              </p>
-            );
-          },
-          h5: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <p {...rest} className={mergeClassName("font-semibold", rest.className)}>
-                {children}
-              </p>
-            );
-          },
-          h6: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <p {...rest} className={mergeClassName("font-semibold", rest.className)}>
-                {children}
-              </p>
-            );
-          },
-          code: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <code
-                {...rest}
-                className={mergeClassName(
-                  "rounded-chip bg-surface-3 px-1 py-0.5 font-numeric text-fs-micro",
-                  rest.className,
-                )}
-              >
-                {children}
-              </code>
-            );
-          },
-          pre: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <pre
-                {...rest}
-                className={mergeClassName(
-                  "my-1 overflow-x-auto rounded-tile bg-surface-3 p-2 text-fs-micro leading-relaxed",
-                  rest.className,
-                )}
-              >
-                {children}
-              </pre>
-            );
-          },
-          hr: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            void children;
-            return <hr {...rest} className={mergeClassName("border-border my-2", rest.className)} />;
-          },
-          table: (props) => {
-            const { children, ...rest } = withoutNode(props);
-            return (
-              <div className="my-1 overflow-x-auto">
-                <table {...rest} className={mergeClassName("border-collapse text-fs-micro", rest.className)}>
-                  {children}
-                </table>
-              </div>
-            );
-          },
-          th: (props) => {
-            const { children, rest, verticalAlignProps } = splitTableCellProps(props);
-            return (
-              <th
-                {...rest}
-                {...verticalAlignProps}
-                className={mergeClassName("border border-border px-2 py-0.5 text-left", rest.className)}
-              >
-                {children}
-              </th>
-            );
-          },
-          td: (props) => {
-            const { children, rest, verticalAlignProps } = splitTableCellProps(props);
-            return (
-              <td {...rest} {...verticalAlignProps} className={mergeClassName("border border-border px-2 py-0.5", rest.className)}>
-                {children}
-              </td>
-            );
-          },
-        }}
-      >
-        {strippedText}
-      </Markdown>
+      {usesSegmentLayout ? (
+        segments.map((segment, index) =>
+          segment.kind === "frame" ? (
+            <TavernCardFrame
+              key={"tavern-frame-" + segment.index + "-" + index}
+              source={segment.source}
+              title={segment.title}
+              initialHeight={DEFAULT_FRAME_HEIGHT}
+              onAction={onFrameAction}
+            />
+          ) : (
+            <Markdown
+              key={"tavern-md-" + index}
+              remarkPlugins={[remarkGfm, [remarkRecoverStciHtml, segment.text]]}
+              rehypePlugins={[
+                rehypeRaw,
+                [rehypeScopeClassNames, scope],
+                [rehypeSanitize, SCHEMA],
+                rehypeSafeInlineStyles,
+              ]}
+              components={MARKDOWN_COMPONENTS}
+            >
+              {segment.text}
+            </Markdown>
+          ),
+        )
+      ) : (
+        <Markdown
+          remarkPlugins={[remarkGfm, [remarkRecoverStciHtml, strippedText]]}
+          rehypePlugins={[
+            rehypeRaw,
+            [rehypeScopeClassNames, scope],
+            [rehypeSanitize, SCHEMA],
+            rehypeSafeInlineStyles,
+          ]}
+          components={MARKDOWN_COMPONENTS}
+        >
+          {strippedText}
+        </Markdown>
+      )}
     </div>
   );
 }

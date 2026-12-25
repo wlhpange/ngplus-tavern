@@ -318,4 +318,15 @@ CREATE INDEX IF NOT EXISTS idx_worldbook_session_state_user_session ON worldbook
 CREATE INDEX IF NOT EXISTS idx_chat_session_variables_user_session ON chat_session_variables(user_id, session_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_master_affinity_unique ON master_affinity(user_id, master_id);
 CREATE INDEX IF NOT EXISTS idx_master_dark_images_master ON master_dark_images(user_id, master_id, created_at);
+
+-- P2-2 卡内脚本显式权限：按 user_id + master_id + script_id 持久化，默认 0=关（无权限行同样视为关）。
+CREATE TABLE IF NOT EXISTS tavern_script_permissions (
+  user_id TEXT NOT NULL,
+  master_id TEXT NOT NULL,
+  script_id TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, master_id, script_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tavern_script_permissions_user_master ON tavern_script_permissions(user_id, master_id);
 `;

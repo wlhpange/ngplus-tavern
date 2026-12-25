@@ -57,6 +57,7 @@ import { DarkSceneGalleryModal } from "./DarkSceneGallery";
 import { ImageRequestModal } from "./ImageRequestModal";
 import { ReplyLengthControl, ReplyOptionsPanel } from "./ReplyControls";
 import VariablePanel from "./VariablePanel";
+import SandboxPanel from "./SandboxPanel";
 
 const MODE_KEY = "ngplus.chat.mode";
 const PORTRAIT_SIDE_KEY = "ngplus.portrait.side";
@@ -111,6 +112,7 @@ export default function HomePage() {
   const [greeting, setGreeting] = useState<{ greetings: string[]; currentIndex: number } | null>(null);
   const [replyLengthTier, setReplyLengthTier] = useState<ReplyLengthTier>(DEFAULT_REPLY_LENGTH_TIER);
   const [variablesOpen, setVariablesOpen] = useState(false);
+  const [scriptsOpen, setScriptsOpen] = useState(false);
   const [replyOptions, setReplyOptions] = useState<{ forMessageId: string; options: ReplyOption[] } | null>(null);
   const [replyOptionsLoading, setReplyOptionsLoading] = useState(false);
   const [replyOptionsError, setReplyOptionsError] = useState<string | null>(null);
@@ -1195,6 +1197,16 @@ export default function HomePage() {
                   >
                     变量
                   </button>
+                  <button
+                    type="button"
+                    className="ngd-lengthpill"
+                    onClick={() => setScriptsOpen(true)}
+                    disabled={!sessionId || !displayMaster?.id || busy || items === null}
+                    aria-haspopup="dialog"
+                    title="查看本卡声明的脚本，显式启用后在隔离沙箱中运行（仅影响当前会话变量）"
+                  >
+                    脚本
+                  </button>
                   <ReplyLengthControl
                     key={sessionId ?? "chat"}
                     tier={replyLengthTier}
@@ -1460,6 +1472,13 @@ export default function HomePage() {
       ) : null}
 
       <VariablePanel sessionId={sessionId} open={variablesOpen} onClose={() => setVariablesOpen(false)} />
+
+      <SandboxPanel
+        masterId={displayMaster?.id ?? activeChatMasterId ?? null}
+        sessionId={sessionId}
+        open={scriptsOpen}
+        onClose={() => setScriptsOpen(false)}
+      />
 
       {darkGalleryOpen && useAlt && darkMasterId ? (
         <DarkSceneGalleryModal

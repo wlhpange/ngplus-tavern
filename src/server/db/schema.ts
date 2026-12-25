@@ -385,3 +385,22 @@ export const chatSessionVariables = sqliteTable(
     userSessionIdx: index("idx_chat_session_variables_user_session").on(t.userId, t.sessionId),
   }),
 );
+
+/**
+ * P2-2 卡内脚本显式权限：按 user_id + master_id + script_id 持久化，默认关闭（0）。
+ * script_id 含来源路径/名称/内容哈希，卡内容或位置变化即为新脚本，需重新显式开启。
+ */
+export const tavernScriptPermissions = sqliteTable(
+  "tavern_script_permissions",
+  {
+    userId: text("user_id").notNull(),
+    masterId: text("master_id").notNull(),
+    scriptId: text("script_id").notNull(),
+    enabled: integer("enabled").notNull().default(0),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.userId, t.masterId, t.scriptId] }),
+    userMasterIdx: index("idx_tavern_script_permissions_user_master").on(t.userId, t.masterId),
+  }),
+);
