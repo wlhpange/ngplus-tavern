@@ -40,6 +40,7 @@ import {
   pickGroupSpeaker,
 } from "../tavern/groupChat";
 import { extractStatusSnapshot } from "../../lib/tavern/status";
+import { pickMissingStatusTemplates } from "../../lib/tavern/statusTemplates";
 import type { VariableContext } from "../../lib/tavern/variables";
 import {
   buildReplyLengthRetryRule,
@@ -507,6 +508,14 @@ export async function runChatConversation(
   // 第 4 档 buildReplyLengthRule 返回 ""：不追加字数规则，也不多插一个空行。
   const replyLengthRule = lengthTier ? buildReplyLengthRule(lengthTier) : "";
   if (replyLengthRule) promptParts.push(replyLengthRule);
+  // 第二层守护 · 提示词侧：有 at-depth system（可能是状态栏/在场人物 HTML 模板）
+  // 时在系统提示词最末尾追加输出格式约束；放在字数规则之后，且不涉及任何字数
+  // 要求，tier1–4 一致生效。无 depthSystemParts 时提示词与旧版逐字节一致。
+  if (depthSystemParts.length) {
+    promptParts.push(
+      "【输出格式约束 · 必须遵守】上方 at-depth 系统内容里如果给出了 HTML 模板块（例如状态栏／在场人物面板），写完正文后必须按模板原有结构和 id 完整输出它，并用最新状态替换其中占位内容；不要省略、不要只在思考里更新、不要改成纯文字说明。",
+    );
+  }
   const baseSystemPrompt = promptParts.join("\n\n");
 
   // P1-3 regex_scripts（声明式子集）：仅作用于发送给模型的 system / messages 副本，
@@ -634,6 +643,49 @@ export async function runChatConversation(
           console.warn("[chat] 重试后仍为 " + finalCount + " 字（目标 " + spec.min + "–" + spec.max + "），按原文落库。");
         }
       }
+    }
+  }
+
+  // 第二层守护 · 确定性补回：模型漏掉 at-depth HTML 状态模板时，按当前变量补回。
+  // 判定看 history 全部 assistant 消息（不只最后一条：最近一轮/两轮也可能已经
+  // 漏了模板，更早的历史里仍带过同一模板 id 就应继续补）。必须在字数校验/
+  // clamp 之后执行：补回的 HTML 不计入字数、也不会被 clamp 截断；不重置流、
+  // 不补发 delta，done/落库使用最终补回后的 replyText。
+  const assistantHistoryContents: string[] = [];
+  for (const m of history) {
+    if (m.role === "assistant" && typeof m.content === "string") {
+      assistantHistoryContents.push(m.content);
+    }
+  }
+  const missingStatusTemplates = pickMissingStatusTemplates(
+    depthSystemParts,
+    assistantHistoryContents,
+    replyText,
+  );
+  if (missingStatusTemplates.length > 0 && replyText.trim()) {
+    const baseReply = replyText.trimEnd();
+    const restored: string[] = [];
+    for (const template of missingStatusTemplates) {
+      // 模板已在 depthSystemParts 阶段过 expandPromptMacros（自定义字段已填、
+      // builtin 占位符保留），这里用当前变量 + 快照渲染并清理未知宏；替换值
+      // 不再二次展开。
+      const rendered = expandReplyMacros(
+        template,
+        ctx.masterName,
+        ctx.userName,
+        priorSnapshot,
+        ctx.macroRuntime,
+        variables,
+      );
+      if (rendered.trim()) restored.push(rendered.trim());
+    }
+    if (restored.length > 0) {
+      replyText = baseReply + "\n\n" + restored.join("\n\n");
+      console.warn(
+        "[chat] 本轮回复漏了 HTML 状态模板，已按当前变量补回 " +
+          restored.length +
+          " 块（不重置流）。",
+      );
     }
   }
 
